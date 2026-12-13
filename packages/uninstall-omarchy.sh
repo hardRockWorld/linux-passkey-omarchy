@@ -56,10 +56,15 @@ echo "Removing installed program files..."
 rm -f \
   "$BINDIR/passkeys" \
   "$BINDIR/passkeyd" \
+  "$BINDIR/uhid_authenticator.py" \
   "$BINDIR/linux-passkey-ctl" \
   "$BINDIR/linux-passkey-native-host" \
   "$BINDIR/linux-passkey-setup" \
   "$BINDIR/linux-passkey-uninstall"
+rm -f "$PREFIX/lib/linux-passkey/uhid_authenticator.py"
+rmdir "$PREFIX/lib/linux-passkey" "$PREFIX/lib" 2>/dev/null || true
+rm -rf "$PREFIX/share/linux-passkey/udev"
+note "The udev rule in /etc/udev/rules.d/99-linux-passkey-uhid.rules and your input-group membership were left in place; remove them manually if you want (sudo rm /etc/udev/rules.d/99-linux-passkey-uhid.rules && sudo gpasswd -d \$USER input)."
 rm -f "$PREFIX/share/applications/passkeys.desktop"
 rm -f "$PREFIX/share/icons/hicolor/scalable/apps/passkeys.svg"
 rm -rf "$PREFIX/share/licenses/passkeys"

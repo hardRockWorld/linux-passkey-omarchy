@@ -22,16 +22,19 @@ download page, screenshots, install steps, and the current status.
 
 > [!WARNING]
 > **Developer preview — not a production authenticator.**
-> As of 0.2.0 the daemon produces real ES256/EdDSA WebAuthn attestations and
+> As of 0.2.1 the daemon produces real ES256/EdDSA WebAuthn attestations and
 > assertion signatures, and the extension returns standards-shaped
 > `PublicKeyCredential` objects for page-level `navigator.credentials` calls.
 > The approvals, encrypted vault, and Omarchy bar widget are implemented and
 > covered by tests.
 >
-> **Browser-native passkey UI is still out of reach.** Chrome and Firefox do
-> not let an extension register a platform authenticator, so their own passkey
-> chooser, autofill, and conditional UI will not call Linux Passkey. Those
-> flows require a virtual CTAP2 HID authenticator or browser integration.
+> **Browser-native passkey prompts work through a virtual HID device.**
+> As of 0.2.1 `passkeyd` also presents a virtual FIDO2 HID authenticator
+> (Linux `uhid`), so Chrome’s and Firefox’s own passkey dialogs — including
+> “login with passkey” — find Linux Passkey like a security key and then ask
+> for your fingerprint. Setup needs a udev rule, `input` group membership, and
+> one logout/login; the extension path covers the rest. See
+> [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md).
 >
 > **Do not use Linux Passkey for accounts you depend on.** For production
 > passkeys today, use a hardware security key or your phone. Contributions
@@ -67,8 +70,9 @@ traffic from the service.
 | `passkeyd` service, encrypted vault, polkit approval | Working and tested |
 | Omarchy bar widget | Working; installed automatically when Omarchy is detected |
 | Installer, uninstaller, release packaging | Working |
-| Browser extension bridge | Page-level `navigator.credentials` WebAuthn works (ES256/EdDSA); native browser passkey UI does not |
-| CTAP 2.1 / WebAuthn attestation and assertion | WebAuthn create/get implemented; no CTAP2 HID transport or PIN |
+| Browser extension bridge | Page-level `navigator.credentials` WebAuthn works (ES256/EdDSA) |
+| Virtual HID authenticator (CTAP2 + U2F) | Native Chrome/Firefox passkey prompts work via `uhid`; no CTAP2 PIN or credential management |
+| CTAP 2.1 / WebAuthn attestation and assertion | WebAuthn create/get implemented over both transports |
 | TPM / hardware-backed keys | Not implemented; keys are software-protected |
 
 ## Requirements
@@ -108,8 +112,8 @@ Download the latest source bundle from
 then:
 
 ```bash
-tar -xzf linux-passkey-omarchy-0.2.0.tar.gz
-cd linux-passkey-omarchy-0.2.0
+tar -xzf linux-passkey-omarchy-0.2.1.tar.gz
+cd linux-passkey-omarchy-0.2.1
 
 sudo pacman -S --needed \
   base-devel cmake qt6-base qt6-declarative qt6-svg \
@@ -143,8 +147,10 @@ linux-passkey-setup
 ```
 
 `linux-passkey-setup` performs the per-user parts that a package cannot do:
-native messaging manifests, extension files, the Omarchy widget, and the
-`passkeyd` user service.
+native messaging manifests, extension files, the Omarchy widget, the
+`passkeyd` user service, and the one-time admin prompt that installs the
+`uhid` udev rule and adds your user to the `input` group for the virtual HID
+authenticator (log out/in once afterwards so browsers pick up the group).
 
 ### Option C — build from source
 
@@ -251,9 +257,9 @@ linux-passkey-ctl reset
 - The service makes no network connections.
 
 This is a software authenticator. Keys are not stored in a TPM or secure
-enclave. Page-level WebAuthn works through the extension, but browsers do not
-let an extension replace their native platform authenticator, so native passkey
-UI and autofill are not covered. See
+enclave. Browsers reach it two ways: a virtual HID device for their native
+passkey prompts, and the extension for page-level WebAuthn (including
+platform-only requests). See
 [docs/SECURITY.md](docs/SECURITY.md) for the full threat model and limitations.
 
 ## Uninstall

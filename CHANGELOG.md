@@ -4,6 +4,47 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] — 2026-12-14
+
+Browsers now discover Linux Passkey in their native passkey prompts.
+
+### Added
+
+- Virtual FIDO2 HID authenticator over Linux `uhid`
+  (`uhid_authenticator.py`, started by `passkeyd`): CTAPHID framing with
+  CTAP2/CBOR (`MakeCredential`, `GetAssertion`, `GetInfo`,
+  `GetNextAssertion`) and CTAP1/U2F over `CTAPHID_MSG`, including
+  keepalive and cancellation. Chrome and Firefox native “login with
+  passkey” flows now route to `passkeyd` and its fingerprint/polkit
+  approval, with no extension required.
+- `ctap_make_credential`, `ctap_get_assertion`, `ctap_u2f_register`, and
+  `ctap_u2f_authenticate` daemon operations (clientDataHash based,
+  packed self-attestation for CTAP2, per-credential self-signed
+  certificates for U2F, `hmac-secret` outputs in authenticator data).
+- udev rule (`packaging/udev/99-linux-passkey-uhid.rules`) and setup flow:
+  `linux-passkey-setup` installs the rule and adds the user to the `input`
+  group (one admin prompt; log out/in once afterwards).
+- `uhidAvailable` and `hidActive` fields in `linux-passkey-ctl ping` output,
+  `LINUX_PASSKEY_DISABLE_HID` and `LINUX_PASSKEY_HID_DEBUG` switches.
+- Tests for the CTAP/U2F daemon operations and the HID transport
+  (framing, reassembly, GetInfo shape, U2F register/authenticate).
+
+### Fixed
+
+- Chrome classifying the device as U2F-only: two GetInfo details — a
+  present-but-false `clientPin` option (Chrome then requires
+  `pinUvAuthProtocols`) and the key `0x0a` algorithms array — plus the
+  FIDO usage page (`0xF1D0`) in the report descriptor.
+
+### Known limitations
+
+- The virtual device is a roaming (security-key style) authenticator;
+  platform-only WebAuthn requests still use the extension shim.
+- No CTAP2 PIN protocols or credential management; `authenticatorReset`
+  is refused.
+- Firefox still needs a temporary add-on for page-level flows (native
+  login works without it via HID).
+
 ## [0.2.0] — 2026-12-14
 
 Real WebAuthn in the browser bridge, plus vault and protocol hardening.

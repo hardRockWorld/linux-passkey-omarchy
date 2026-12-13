@@ -425,5 +425,230 @@ class SocketProtocolTests(PasskeydTestBase):
         self.assertEqual(response["version"], passkeyd.VERSION)
 
 
+@unittest.skipIf(hashes is None, "python-cryptography is required")
+class CtapTests(PasskeydTestBase):
+    def ctap_create_request(self, exclude_ids=None, rp_id: str = "example.com"):
+        return {
+            "op": "ctap_make_credential",
+            "clientDataHash": b64u(hashlib.sha256(b"ctap-client-data").digest()),
+            "rpId": rp_id,
+            "rpName": "Example",
+            "userId": b64u(b"user-alice"),
+            "userName": "alice",
+            "displayName": "Alice Example",
+            "algs": [-7],
+            "excludeCredentialIds": exclude_ids or [],
+            "extensions": {"credProtect": 2},
+            "options": {"rk": True, "up": True, "uv": True},
+            "timeout": 10,
+            "requestId": "ctap-create-1",
+        }
+
+    def ctap_get_request(self, allow_ids, up: bool = True, rp_id: str = "example.com"):
+        return {
+            "op": "ctap_get_assertion",
+            "clientDataHash": b64u(hashlib.sha256(b"ctap-login-data").digest()),
+            "rpId": rp_id,
+            "allowCredentialIds": allow_ids,
+            "extensions": {},
+            "options": {"up": up, "uv": True},
+            "timeout": 10,
+            "requestId": "ctap-get-1",
+        }
+
+    def test_ctap_create_and_get_signed_with_packed_attestation(self) -> None:
+        created = self.daemon.handle_command(self.ctap_create_request())
+        self.assertTrue(created["ok"], created)
+        self.assertEqual(created["attestationFormat"], "packed")
+        self.assertEqual(created["transports"], ["usb"])
+
+        auth_data = passkeyd.b64u_decode(created["authenticatorData"])
+        att_stmt = passkeyd.cbor_decode(passkeyd.b64u_decode(created["attestationStatement"]))
+        self.assertEqual(att_stmt["alg"], -7)
+        cred_len = int.from_bytes(auth_data[53:55], "big")
+        cose = auth_data[55 + cred_len :]
+        client_hash = hashlib.sha256(b"ctap-client-data").digest()
+        verify_signature(cose, att_stmt["sig"], auth_data + client_hash)
+
+        assertion = self.daemon.handle_command(
+            self.ctap_get_request([created["credentialId"]])
+        )
+        self.assertTrue(assertion["ok"], assertion)
+        self.assertEqual(assertion["signCount"], 1)
+        self.assertEqual(assertion["matchCount"], 1)
+        login_hash = hashlib.sha256(b"ctap-login-data").digest()
+        signed_auth = passkeyd.b64u_decode(assertion["authenticatorData"])
+        self.assertTrue(signed_auth[32] & passkeyd.FLAG_UP)
+        self.assertTrue(signed_auth[32] & passkeyd.FLAG_UV)
+        verify_signature(
+            cose,
+            passkeyd.b64u_decode(assertion["signature"]),
+            signed_auth + login_hash,
+        )
+
+    def test_ctap_exclude_list_returns_excluded_status(self) -> None:
+        created = self.daemon.handle_command(self.ctap_create_request())
+        self.assertTrue(created["ok"], created)
+        again = self.daemon.handle_command(
+            self.ctap_create_request(exclude_ids=[created["credentialId"]])
+        )
+        self.assertFalse(again["ok"])
+        self.assertEqual(again["ctapStatus"], 0x19)
+
+    def test_ctap_get_without_credentials_returns_no_credentials_status(self) -> None:
+        response = self.daemon.handle_command(self.ctap_get_request([]))
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["ctapStatus"], 0x2E)
+
+    def test_ctap_silent_get_needs_no_approval_but_presence_get_does(self) -> None:
+        created = self.daemon.handle_command(self.ctap_create_request())
+        self.assertTrue(created["ok"], created)
+
+        refusing = passkeyd.PasskeyDaemon(
+            data_dir=self.base / "data1",
+            runtime_dir=self.base / "run-refusing",
+            key=self.key,
+            verify_user=lambda reason: False,
+        )
+        silent = refusing.handle_command(
+            self.ctap_get_request([created["credentialId"]], up=False)
+        )
+        self.assertTrue(silent["ok"], silent)
+        self.assertFalse(
+            passkeyd.b64u_decode(silent["authenticatorData"])[32] & passkeyd.FLAG_UP
+        )
+
+        presence = refusing.handle_command(
+            self.ctap_get_request([created["credentialId"]], up=True)
+        )
+        self.assertFalse(presence["ok"])
+        self.assertEqual(presence["ctapStatus"], 0x27)
+
+
+@unittest.skipIf(hashes is None, "python-cryptography is required")
+class U2fTests(PasskeydTestBase):
+    def register(self, app_param: bytes, challenge: bytes):
+        return self.daemon.handle_command(
+            {
+                "op": "ctap_u2f_register",
+                "requestId": "u2f-reg-1",
+                "appParam": b64u(app_param),
+                "challengeParam": b64u(challenge),
+                "timeout": 10,
+            }
+        )
+
+    def test_u2f_register_signature_and_authenticate(self) -> None:
+        from cryptography import x509
+
+        app_param = hashlib.sha256(b"example.com").digest()
+        challenge = bytes(range(32))
+        registered = self.register(app_param, challenge)
+        self.assertTrue(registered["ok"], registered)
+
+        key_handle = passkeyd.b64u_decode(registered["keyHandle"])
+        public_key = passkeyd.b64u_decode(registered["publicKey"])
+        certificate = x509.load_der_x509_certificate(
+            passkeyd.b64u_decode(registered["certificate"])
+        )
+        certificate.public_key().verify(
+            passkeyd.b64u_decode(registered["signature"]),
+            app_param + challenge + key_handle + public_key,
+            ec.ECDSA(hashes.SHA256()),
+        )
+
+        checked = self.daemon.handle_command(
+            {
+                "op": "ctap_u2f_authenticate",
+                "appParam": b64u(app_param),
+                "challengeParam": b64u(challenge),
+                "keyHandle": registered["keyHandle"],
+                "mode": "check",
+            }
+        )
+        self.assertTrue(checked["recognized"])
+        self.assertTrue(checked["rpMatch"])
+
+        signed = self.daemon.handle_command(
+            {
+                "op": "ctap_u2f_authenticate",
+                "requestId": "u2f-auth-1",
+                "appParam": b64u(app_param),
+                "challengeParam": b64u(challenge),
+                "keyHandle": registered["keyHandle"],
+                "mode": "sign",
+                "timeout": 10,
+            }
+        )
+        self.assertTrue(signed["ok"], signed)
+        self.assertEqual(signed["counter"], 1)
+        certificate.public_key().verify(
+            passkeyd.b64u_decode(signed["signature"]),
+            app_param + b"\x01" + (1).to_bytes(4, "big") + challenge,
+            ec.ECDSA(hashes.SHA256()),
+        )
+
+    def test_u2f_unknown_handle_and_wrong_app(self) -> None:
+        app_param = hashlib.sha256(b"example.com").digest()
+        registered = self.register(app_param, bytes(range(32)))
+        self.assertTrue(registered["ok"], registered)
+
+        unknown = self.daemon.handle_command(
+            {
+                "op": "ctap_u2f_authenticate",
+                "appParam": b64u(app_param),
+                "challengeParam": b64u(bytes(range(32))),
+                "keyHandle": b64u(bytes([9] * 32)),
+                "mode": "check",
+            }
+        )
+        self.assertFalse(unknown["recognized"])
+
+        wrong_app = self.daemon.handle_command(
+            {
+                "op": "ctap_u2f_authenticate",
+                "appParam": b64u(hashlib.sha256(b"other.example").digest()),
+                "challengeParam": b64u(bytes(range(32))),
+                "keyHandle": registered["keyHandle"],
+                "mode": "check",
+            }
+        )
+        self.assertTrue(wrong_app["recognized"])
+        self.assertFalse(wrong_app["rpMatch"])
+
+    def test_ctap2_credential_found_by_u2f_app_hash(self) -> None:
+        created = self.daemon.handle_command(
+            {
+                "op": "ctap_make_credential",
+                "clientDataHash": b64u(hashlib.sha256(b"ctap").digest()),
+                "rpId": "example.com",
+                "rpName": "Example",
+                "userId": b64u(b"user-alice"),
+                "userName": "alice",
+                "displayName": "Alice",
+                "algs": [-7],
+                "excludeCredentialIds": [],
+                "extensions": {},
+                "options": {"rk": True, "up": True, "uv": True},
+                "timeout": 10,
+                "requestId": "ctap-first",
+            }
+        )
+        self.assertTrue(created["ok"], created)
+        signed = self.daemon.handle_command(
+            {
+                "op": "ctap_u2f_authenticate",
+                "requestId": "u2f-after-ctap",
+                "appParam": b64u(hashlib.sha256(b"example.com").digest()),
+                "challengeParam": b64u(bytes(range(32))),
+                "keyHandle": created["credentialId"],
+                "mode": "sign",
+                "timeout": 10,
+            }
+        )
+        self.assertTrue(signed["ok"], signed)
+        self.assertTrue(signed["rpMatch"])
+
+
 if __name__ == "__main__":
     unittest.main()

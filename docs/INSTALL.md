@@ -35,8 +35,8 @@ Download `linux-passkey-omarchy-<version>.tar.gz` from
 [Releases](https://github.com/hardRockWorld/linux-passkey-omarchy/releases).
 
 ```bash
-tar -xzf linux-passkey-omarchy-0.2.0.tar.gz
-cd linux-passkey-omarchy-0.2.0
+tar -xzf linux-passkey-omarchy-0.2.1.tar.gz
+cd linux-passkey-omarchy-0.2.1
 bash packages/install-omarchy.sh
 ```
 
@@ -79,7 +79,10 @@ linux-passkey-setup
 ```
 
 The package installs under `/usr`. `linux-passkey-setup` writes the browser
-manifests and Omarchy widget into your home and enables the user service.
+manifests and Omarchy widget into your home, enables the user service, and
+(one admin prompt) installs the `uhid` udev rule plus `input` group
+membership for the virtual HID authenticator. Log out and back in (or reboot)
+once afterwards so your session and browsers pick up the group.
 
 ### C. Manual source install
 
@@ -105,6 +108,7 @@ command -v passkeys
 command -v passkeyd
 command -v linux-passkey-ctl
 linux-passkey-ctl status
+linux-passkey-ctl ping   # uhidAvailable/hidActive report the virtual HID device
 systemctl --user status passkeyd.service
 ```
 
@@ -178,9 +182,11 @@ passkeys
 - `V` toggles the “require verification every time” policy.
 - The New Passkey form creates a local inspection entry. It is not a
   browser-usable credential in this preview.
-- Browser credential creation and sign-in go through the extension and service.
-  Page-level `navigator.credentials` WebAuthn works; the browser’s own passkey
-  chooser, autofill, and conditional UI cannot be redirected to Linux Passkey.
+- Browser credential creation and sign-in go through `passkeyd` two ways:
+  page-level `navigator.credentials` calls via the extension, and the
+  browser’s native passkey prompts via the virtual HID device. Setup installs
+  a udev rule and adds you to the `input` group for the HID device — log out
+  and back in (or reboot) once so browsers pick up the group.
 
 ## Updating
 

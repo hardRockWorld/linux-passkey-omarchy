@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "local.passkey",
   "name": "Linux Passkey",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": "Linux Passkey",
   "license": "MIT",
   "description": "Omarchy Shell passkey indicator, quick approval popup, and account chooser integrating with passkeyd and omarchy.polkit.",

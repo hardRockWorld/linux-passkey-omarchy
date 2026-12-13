@@ -1,0 +1,9 @@
+# Linux Passkey virtual FIDO2 authenticator.
+#
+# passkeyd creates a virtual HID device through /dev/uhid so that Chrome and
+# Firefox can discover Linux Passkey as a native security key. Grant the local
+# session user access (logind uaccess) plus the input group, instead of making
+# the devices world-writable.
+KERNEL=="uhid", TAG+="uaccess", MODE="0660", GROUP="input"
+SUBSYSTEM=="hidraw", ENV{MODALIAS}=="hid:*v00001209p00006C70*", TAG+="uaccess", MODE="0660", GROUP="input"
+SUBSYSTEM=="hidraw", ATTRS{modalias}=="hid:*v00001209p00006C70*", TAG+="uaccess", MODE="0660", GROUP="input"

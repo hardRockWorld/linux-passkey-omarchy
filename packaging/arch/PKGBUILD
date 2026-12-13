@@ -1,6 +1,6 @@
 # Maintainer: Gourab Mahapatra <mgourab@hotmail.com>
 pkgname=linux-passkey-omarchy
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Windows Hello-style passkey manager and approval service for Arch Linux and Omarchy (developer preview)"
 arch=('x86_64')
@@ -50,6 +50,9 @@ package() {
   install -Dm755 packages/linux-passkey/linux-passkey-ctl "$pkgdir/usr/bin/linux-passkey-ctl"
   install -Dm755 packages/linux-passkey-setup "$pkgdir/usr/bin/linux-passkey-setup"
   install -Dm755 packages/linux-passkey/native_host.py "$pkgdir/usr/lib/linux-passkey/native_host.py"
+  install -Dm644 packages/linux-passkey/uhid_authenticator.py "$pkgdir/usr/lib/linux-passkey/uhid_authenticator.py"
+  install -Dm644 packaging/udev/99-linux-passkey-uhid.rules \
+    "$pkgdir/usr/lib/udev/rules.d/99-linux-passkey-uhid.rules"
   install -Dm644 packaging/passkeyd.service "$pkgdir/usr/lib/systemd/user/passkeyd.service"
 
   install -d "$pkgdir/usr/bin"

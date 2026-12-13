@@ -70,15 +70,13 @@ repeated code.
 ## What to work on
 
 The core WebAuthn create/get path now exists (ES256/EdDSA keys, CBOR
-attestation, assertion signatures). The highest-value contribution is a CTAP2
-HID transport so browsers can use Linux Passkey as a native platform
-authenticator:
+attestation, assertion signatures), as does the virtual CTAP2/U2F HID
+transport over Linux `uhid` that browsers discover natively. Useful next
+steps:
 
-1. Implement a virtual CTAP2 HID device over Linux `uhid`.
-2. Handle `authenticatorMakeCredential` and `authenticatorGetAssertion` over
-   CTAP2, including PIN protocols and credential management.
-3. Add browser-based tests for the native chooser and conditional UI.
-4. Add test vectors for the existing WebAuthn create/get path.
+1. CTAP2 PIN protocols and credential management over HID.
+2. Browser-based tests for native chooser/conditional UI edge cases.
+3. More test vectors for the WebAuthn/CTAP create/get paths.
 
 Other useful work:
 

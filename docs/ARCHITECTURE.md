@@ -193,11 +193,30 @@ stdio-to-Unix-socket adapter; all policy and storage live in `passkeyd`.
 `AuthenticatorAttestationResponse`, and `AuthenticatorAssertionResponse` with
 ArrayBuffers, prototypes, `getClientExtensionResults()`, and `toJSON()`.
 
+## Virtual HID authenticator
+
+`uhid_authenticator.py` runs inside `passkeyd` and creates a virtual USB HID
+device via `/dev/uhid` (FIDO usage page `0xF1D0`, unnumbered 64-byte reports).
+It terminates CTAPHID framing and CTAP2/CBOR (`MakeCredential`,
+`GetAssertion`, `GetInfo`, `GetNextAssertion`) plus CTAP1/U2F over
+`CTAPHID_MSG`, and forwards each operation to `passkeyd` as a `ctap_*` socket
+request — the same crypto, vault, and approval flow as the extension path.
+Long operations run on a worker thread with CTAPHID keepalive packets;
+`CTAPHID_CANCEL` is forwarded as `webauthn_cancel`. `authenticatorReset` is
+refused outright. Access is gated by the udev rule in
+`packaging/udev/99-linux-passkey-uhid.rules` plus `input` group membership
+(effective from the next login session).
+
+Two host quirks worth knowing if you touch this code:
+
+- Chrome’s GetInfo parser treats a present-but-false `clientPin` option as
+  “PIN supported, not set” and then requires `pinUvAuthProtocols`; omitting
+  `clientPin` entirely keeps Chrome on the CTAP2 path.
+- GetInfo key `0x0a` is the algorithms array in the current mapping
+  (`[{alg, type}, …]`), not `defaultCredProtect`.
+
 ## What is still missing
 
-- A CTAP2 HID transport (Linux `uhid`) so browsers can use Linux Passkey as a
-  native platform authenticator, including their own chooser, autofill, and
-  conditional UI.
 - CTAP2 PIN protocols and credential management.
 - Hardware-backed key storage (TPM, secure element).
 - Attestation chains beyond self-attestation.

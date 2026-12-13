@@ -57,19 +57,24 @@ allow reasonable time before public disclosure.
 and get responses for page-level calls, but the browser integration is still
 limited:
 
-- The extension patches page JavaScript. It cannot register a native platform
-  authenticator, so Chrome’s and Firefox’s own passkey chooser, autofill, and
-  native conditional UI do not call `passkeyd`.
-- Sites that only expose a browser-managed passkey button and never call
-  `navigator.credentials` from page code keep using the browser’s native
-  prompt.
-- WebAuthn responses are ES256/EdDSA with `none` or `packed` self-attestation.
+- Browsers reach the daemon two ways: the extension shim (page JavaScript) and
+  a virtual FIDO2 HID device for native browser prompts. The HID device is a
+  *roaming* (security-key style) authenticator: requests that insist on a
+  platform authenticator still need the shim, and native conditional UI only
+  proceeds after you pick the account (that pick is the presence gesture).
+- The virtual HID device is only as trustworthy as your session: any local
+  process that can open the device (same `input`-group ACLs) can ask the
+  daemon to create/sign credentials, but every operation still requires the
+  polkit approval prompt (password or fingerprint) unless you disabled it.
+- WebAuthn responses are ES256/EdDSA with `none` or `packed` self-attestation
+  (U2F registrations use a per-credential self-signed attestation certificate).
   A relying party that requires a hardware-backed attestation chain may still
   reject them.
-- CTAP2 PIN protocols, credential management, and a CTAP2 HID transport are not
-  implemented.
-- Native conditional mediation and `cross-platform` requests are deliberately
-  passed through to the browser.
+- CTAP2 PIN protocols and credential management are not implemented;
+  `authenticatorReset` is refused so credentials cannot be wiped over HID.
+- In the shim, native conditional mediation and `cross-platform` requests are
+  deliberately passed through to the browser, which can then use the HID
+  device.
 
 Additional caveats:
 

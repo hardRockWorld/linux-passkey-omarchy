@@ -6,8 +6,11 @@ Linux Passkey is installed. To finish the per-user setup, run:
   linux-passkey-setup
 
 That registers the browser native-messaging host, copies the extension files,
-installs the Omarchy bar widget when Omarchy is present, and enables the
-passkeyd user service.
+installs the Omarchy bar widget when Omarchy is present, enables the
+passkeyd user service, and sets up permissions for the virtual HID
+authenticator (udev rule + input group; one admin prompt). After setup, log
+out and back in (or reboot) once so browsers pick up the input group and can
+discover Linux Passkey in their native passkey prompts.
 
 Then load the extension once:
   Chromium-family: chrome://extensions -> Developer mode -> Load unpacked

@@ -22,6 +22,71 @@ FIREFOX_EXT_ID="passkey@linuxpasskey.local"
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 note() { printf '  %s\n' "$*"; }
 
+# --- Virtual HID authenticator permissions ----------------------------------
+# passkeyd creates a virtual FIDO2 HID device through /dev/uhid so browsers
+# discover Linux Passkey in their *native* passkey prompts. That needs a udev
+# rule (session/group access to /dev/uhid and the virtual hidraw device) and
+# membership in the input group. Both need a one-time admin prompt; failures
+# here are non-fatal (the extension bridge keeps working without HID).
+ensure_uhid_access() {
+  [ "${LINUX_PASSKEY_SKIP_UDEV:-0}" = "1" ] && return 0
+  command -v pkexec >/dev/null 2>&1 || {
+    note "pkexec not found; install the udev rule manually (see docs/TROUBLESHOOTING.md)"
+    return 0
+  }
+
+  local rule_src=""
+  local candidate
+  for candidate in \
+    "$SHARE/udev/99-linux-passkey-uhid.rules" \
+    "$PREFIX/share/linux-passkey/udev/99-linux-passkey-uhid.rules" \
+    "/usr/lib/udev/rules.d/99-linux-passkey-uhid.rules"; do
+    if [ -f "$candidate" ]; then
+      rule_src="$candidate"
+      break
+    fi
+  done
+  [ -n "$rule_src" ] || {
+    note "uhid rules file not found; skipping virtual HID setup (see docs/TROUBLESHOOTING.md)"
+    return 0
+  }
+
+  local need_rule=1
+  if [ -f /etc/udev/rules.d/99-linux-passkey-uhid.rules ] \
+    && cmp -s "$rule_src" /etc/udev/rules.d/99-linux-passkey-uhid.rules; then
+    need_rule=0
+  fi
+  local need_group=0
+  if ! getent group input | grep -qw "$USER"; then
+    need_group=1
+  fi
+  [ "$need_rule" -eq 0 ] && [ "$need_group" -eq 0 ] && return 0
+
+  echo "Setting up permissions for the virtual HID authenticator (one admin prompt)..."
+  local script=""
+  if [ "$need_rule" -eq 1 ]; then
+    script="install -Dm0644 '$rule_src' /etc/udev/rules.d/99-linux-passkey-uhid.rules && udevadm control --reload-rules; modprobe uhid 2>/dev/null; udevadm trigger --action=change --subsystem-match=misc 2>/dev/null; true"
+  fi
+  if [ "$need_group" -eq 1 ]; then
+    [ -n "$script" ] && script="$script; "
+    script="${script}usermod -aG input '$USER'"
+  fi
+  if command -v omarchy-shell >/dev/null 2>&1; then
+    omarchy-shell -q omarchy.polkit expect "bash -c $script" \
+      "Linux Passkey setup needs a udev rule and input group membership for the virtual passkey device" \
+      >/dev/null 2>&1 || true
+  fi
+  if pkexec bash -c "$script"; then
+    if [ "$need_group" -eq 1 ]; then
+      note "added $USER to the input group"
+      note "IMPORTANT: log out and back in (or reboot) once so your desktop session and browsers pick up the group"
+    fi
+  else
+    note "admin prompt declined; virtual HID is disabled until the udev rule/input group are set up (see docs/TROUBLESHOOTING.md)"
+  fi
+  return 0
+}
+
 [ -x "$NATIVE_HOST" ] || die "native messaging host not found at $NATIVE_HOST"
 [ -d "$EXT_SRC" ] || die "browser extension files not found at $EXT_SRC"
 [ -f "$BINDIR/passkeyd" ] || die "passkeyd not found at $BINDIR/passkeyd"
@@ -84,6 +149,8 @@ EOF
   note "$dir/org.linuxpasskey.host.json"
 done
 
+ensure_uhid_access
+
 echo "Installing the passkeyd user service..."
 if [ "$BINDIR" = "/usr/bin" ] && [ -f /usr/lib/systemd/user/passkeyd.service ]; then
   note "using /usr/lib/systemd/user/passkeyd.service"
@@ -132,5 +199,11 @@ echo
 echo "Linux Passkey is ready."
 echo "  Manager:    passkeys"
 echo "  Status:     linux-passkey-ctl status"
+echo "  Native HID: browsers find Linux Passkey as a virtual security key;"
+if id -Gn 2>/dev/null | grep -qw input; then
+  echo "              input group membership is active in this session."
+else
+  echo "              if you just joined the input group, log out/in once to activate it."
+fi
 echo "  Chromium:   chrome://extensions -> Developer mode -> Load unpacked -> $EXT_BASE/chromium"
 echo "  Firefox:    about:debugging#/runtime/this-firefox -> Load Temporary Add-on -> $EXT_BASE/firefox/manifest.json"

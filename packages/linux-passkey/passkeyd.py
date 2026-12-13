@@ -11,14 +11,19 @@ This daemon implements the server side of the browser bridge:
 - Omarchy Shell / desktop approval through pkexec + omarchy.polkit
 - hmac-secret / PRF support for relying parties that use it
 
-Important browser limitation
-----------------------------
-Browsers do not expose an extension API that replaces the native platform
-authenticator. The extension therefore patches the page's
-``navigator.credentials`` calls and returns a PublicKeyCredential-shaped
-object. That works for sites that perform WebAuthn in page JavaScript. It does
-not make Chrome's own passkey chooser, conditional UI, or "use your phone /
-security key" flow call this daemon. See docs/BROWSER-EXTENSION.md.
+Browser integration
+-------------------
+Two paths reach this daemon:
+
+- A virtual FIDO2 HID authenticator (``uhid_authenticator.py``) that the
+  browser discovers like a USB security key. This is what makes Chrome's and
+  Firefox's own passkey prompts work, including their native login flows.
+- The WebExtension bridge, which patches the page's ``navigator.credentials``
+  calls and returns a PublicKeyCredential-shaped object. This covers sites
+  that perform WebAuthn in page JavaScript and flows that specifically ask
+  for a *platform* authenticator.
+
+See docs/BROWSER-EXTENSION.md.
 """
 
 from __future__ import annotations
@@ -45,7 +50,7 @@ try:
 except ImportError:  # pragma: no cover - non-Unix fallback
     pwd = None  # type: ignore[assignment]
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "linux-passkey"
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "linux-passkey"
@@ -824,6 +829,9 @@ class PasskeyDaemon:
             "requireVerificationAlways": bool(self._vault.get("requireVerificationAlways", True)),
             "autoPrompt": bool(self._vault.get("autoPrompt", True)),
             "fingerprintAvailable": self._fingerprint_available(),
+            "uhidAvailable": os.path.exists("/dev/uhid")
+            and os.access("/dev/uhid", os.R_OK | os.W_OK),
+            "hidActive": bool(getattr(self, "_hid_active", False)),
             "verificationMethod": self._verification_method(),
             "pendingRequest": self._pending,
             "recent": self._vault.get("recent", [])[:5],
@@ -1113,6 +1121,14 @@ class PasskeyDaemon:
                 return self._handle_create(req)
             if op == "webauthn_get":
                 return self._handle_get(req)
+            if op == "ctap_make_credential":
+                return self._handle_ctap_create(req)
+            if op == "ctap_get_assertion":
+                return self._handle_ctap_get(req)
+            if op == "ctap_u2f_register":
+                return self._handle_u2f_register(req)
+            if op == "ctap_u2f_authenticate":
+                return self._handle_u2f_authenticate(req)
             if op == "create_local_record":
                 return self.create_local_record(req)
             if op == "verify_user":
@@ -1232,10 +1248,13 @@ class PasskeyDaemon:
     def _matching_credentials(self, prepared: dict[str, Any]) -> list[dict[str, Any]]:
         allow_ids = prepared.get("allowIds") or set()
         user_handle = prepared.get("userHandle")
+        # U2F-created records only know the RP as its SHA-256 hash (the U2F
+        # appParam); match those by hash so CTAP2 login still finds them.
+        rp_hash = b64u_encode(hashlib.sha256(prepared["rpId"].encode("utf-8")).digest())
         matches: list[dict[str, Any]] = []
         with self._lock:
             for credential in self._vault.get("credentials", []):
-                if credential.get("rpId") != prepared["rpId"]:
+                if credential.get("rpId") != prepared["rpId"] and credential.get("rpIdHash") != rp_hash:
                     continue
                 if not credential.get("browserUsable") or not credential.get("privateKeyPem"):
                     continue
@@ -1310,6 +1329,384 @@ class PasskeyDaemon:
         )
         return self.make_assertion(prepared, chosen["id"])
 
+    # -- CTAP2 (virtual HID authenticator) -------------------------------
+    #
+    # The browser talks CTAPHID/CTAP2 to uhid_authenticator.py, which forwards
+    # to these operations over the same Unix socket as the extension bridge.
+    # The browser builds clientDataJSON itself, so requests carry its hash.
+    # Error replies use CTAP2 status codes in "ctapStatus" so the HID layer
+    # can return them verbatim.
+
+    @staticmethod
+    def _ctap_timeout(value: Any) -> float:
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            return DEFAULT_TIMEOUT
+        if seconds <= 0:
+            return DEFAULT_TIMEOUT
+        return max(5.0, min(seconds, MAX_TIMEOUT))
+
+    @staticmethod
+    def _ctap_hash(req: dict[str, Any]) -> str:
+        value = str(req.get("clientDataHash") or "")
+        try:
+            raw = b64u_decode(value)
+        except Exception as exc:
+            raise WebAuthnError("TypeError", "Invalid clientData hash") from exc
+        if len(raw) != 32:
+            raise WebAuthnError("TypeError", "clientData hash must be 32 bytes")
+        return value
+
+    @staticmethod
+    def _ctap_rp_id(req: dict[str, Any]) -> str:
+        rp_id = _normalize_host(str(req.get("rpId") or ""))
+        if not rp_id or ":" in rp_id or "/" in rp_id:
+            raise WebAuthnError("TypeError", "Invalid RP ID")
+        return rp_id
+
+    def _prepare_ctap_create(self, req: dict[str, Any]) -> dict[str, Any]:
+        rp_id = self._ctap_rp_id(req)
+        client_data_hash = self._ctap_hash(req)
+
+        raw_algs = req.get("algs")
+        cose_algs = [
+            item for item in (raw_algs if isinstance(raw_algs, list) else []) if item in (-7, -8)
+        ]
+        if not cose_algs:
+            raise WebAuthnError("NotSupportedError", "No supported public-key algorithm")
+        cose_alg = -7 if -7 in cose_algs else -8
+
+        user_id_value = req.get("userId")
+        if user_id_value:
+            try:
+                user_id = b64u_decode(str(user_id_value))
+            except Exception as exc:
+                raise WebAuthnError("TypeError", "Invalid user handle") from exc
+            if not user_id or len(user_id) > 64:
+                raise WebAuthnError("TypeError", "Invalid user handle length")
+        else:
+            user_id = os.urandom(32)
+
+        options = req.get("options") if isinstance(req.get("options"), dict) else {}
+        extensions = req.get("extensions") if isinstance(req.get("extensions"), dict) else {}
+        cred_protect = max(1, min(3, _safe_int(extensions.get("credProtect"), 2)))
+        username = str(req.get("userName") or req.get("username") or "user")[:255]
+        return {
+            "rpId": rp_id,
+            "rpName": str(req.get("rpName") or rp_id)[:255],
+            "origin": "",
+            "challenge": "",
+            "clientDataHash": client_data_hash,
+            "userId": user_id,
+            "username": username,
+            "displayName": str(req.get("displayName") or username)[:255],
+            "alg": _alg_from_cose(cose_alg),
+            "coseAlg": cose_alg,
+            "discoverable": bool(options.get("rk", True)),
+            "userVerification": "required" if options.get("uv") else "preferred",
+            # Packed self-attestation: valid for browsers, and tools such as
+            # libfido2 expect an attestation signature to be present.
+            "attestation": "packed",
+            "credProtect": cred_protect,
+            "prfRequested": "hmac-secret" in extensions or "prf" in extensions,
+            "excludeIds": {
+                str(item) for item in (req.get("excludeCredentialIds") or []) if isinstance(item, str)
+            },
+            "extensions": extensions,
+            "timeout": self._ctap_timeout(req.get("timeout")),
+            "requestId": str(req.get("requestId") or ""),
+            "up": bool(options.get("up", True)),
+        }
+
+    def _prepare_ctap_get(self, req: dict[str, Any]) -> dict[str, Any]:
+        options = req.get("options") if isinstance(req.get("options"), dict) else {}
+        extensions = req.get("extensions") if isinstance(req.get("extensions"), dict) else {}
+        return {
+            "rpId": self._ctap_rp_id(req),
+            "origin": "",
+            "challenge": "",
+            "clientDataHash": self._ctap_hash(req),
+            "allowIds": {
+                str(item) for item in (req.get("allowCredentialIds") or []) if isinstance(item, str)
+            },
+            "userHandle": None,
+            "userVerification": "required" if options.get("uv") else "preferred",
+            "extensions": extensions,
+            "timeout": self._ctap_timeout(req.get("timeout")),
+            "requestId": str(req.get("requestId") or ""),
+            "up": bool(options.get("up", True)),
+            "uv": bool(options.get("uv", False)),
+        }
+
+    def _handle_ctap_create(self, req: dict[str, Any]) -> dict[str, Any]:
+        prepared = self._prepare_ctap_create(req)
+        with self._lock:
+            for credential in self._vault.get("credentials", []):
+                if (
+                    credential.get("rpId") == prepared["rpId"]
+                    and credential.get("id") in prepared["excludeIds"]
+                ):
+                    # CTAP2_ERR_CREDENTIAL_EXCLUDED
+                    return {"ok": False, "ctapStatus": 0x19, "error": "CredentialExcluded"}
+
+        if prepared["up"]:
+            pending = {
+                "requestId": prepared["requestId"] or b64u_encode(os.urandom(12)),
+                "kind": "create",
+                "rpId": prepared["rpId"],
+                "rpName": prepared["rpName"],
+                "username": prepared["username"],
+                "origin": "",
+                "accounts": [],
+                "startedAt": time.time(),
+            }
+            decision = self._request_approval(pending, prepared["timeout"])
+            if not decision.get("approved"):
+                # CTAP2_ERR_OPERATION_DENIED (user declined / timed out)
+                return {"ok": False, "ctapStatus": 0x27, "error": "OperationDenied"}
+
+        result = self.create_credential(prepared)
+        attestation = cbor_decode(b64u_decode(result["attestationObject"]))
+        return {
+            "ok": True,
+            "credentialId": result["credentialId"],
+            "attestationFormat": attestation.get("fmt", "none"),
+            "attestationStatement": b64u_encode(cbor_encode(attestation.get("attStmt", {}))),
+            "authenticatorData": b64u_encode(attestation.get("authData", b"")),
+            "attestationObject": result["attestationObject"],
+            "transports": ["usb"],
+        }
+
+    def _handle_ctap_get(self, req: dict[str, Any]) -> dict[str, Any]:
+        prepared = self._prepare_ctap_get(req)
+        matches = self._matching_credentials(prepared)
+        if not matches:
+            # CTAP2_ERR_NO_CREDENTIALS
+            return {"ok": False, "ctapStatus": 0x2E, "error": "NoCredentials"}
+
+        chosen = matches[0]
+        user_verified = False
+        if prepared["up"]:
+            accounts = [
+                {
+                    "id": credential["id"],
+                    "username": credential.get("username", ""),
+                    "displayName": credential.get("displayName", ""),
+                }
+                for credential in matches
+            ]
+            pending = {
+                "requestId": prepared["requestId"] or b64u_encode(os.urandom(12)),
+                "kind": "get",
+                "rpId": prepared["rpId"],
+                "rpName": matches[0].get("rpName", prepared["rpId"]),
+                "username": matches[0].get("username", ""),
+                "origin": "",
+                "accounts": accounts,
+                "startedAt": time.time(),
+            }
+            decision = self._request_approval(pending, prepared["timeout"])
+            if not decision.get("approved"):
+                return {"ok": False, "ctapStatus": 0x27, "error": "OperationDenied"}
+            user_verified = True
+            chosen_id = str(decision.get("accountId") or "")
+            chosen = next(
+                (credential for credential in matches if credential["id"] == chosen_id),
+                matches[0],
+            )
+
+        result = self.make_assertion(
+            prepared,
+            chosen["id"],
+            user_verified=user_verified,
+            up=prepared["up"],
+        )
+        if not result.get("ok"):
+            return {"ok": False, "ctapStatus": 0x2E, "error": "NoCredentials"}
+        result["type"] = "public-key"
+        result["matchCount"] = len(matches)
+        result["credentialIds"] = [credential["id"] for credential in matches]
+        return result
+
+    # -- CTAP1/U2F (some hosts still probe/register over CTAPHID_MSG) ------
+    #
+    # U2F knows the relying party only as appParam = SHA-256(appId), so
+    # records created here store rpIdHash instead of an rpId string; CTAP2
+    # matching handles them by hash (see _matching_credentials).
+
+    @staticmethod
+    def _u2f_cert_der(key: Any) -> bytes:
+        import datetime
+
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.x509.oid import NameOID
+
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Linux Passkey")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=3650))
+            .sign(key, hashes.SHA256())
+        )
+        return cert.public_bytes(serialization.Encoding.DER)
+
+    def _handle_u2f_register(self, req: dict[str, Any]) -> dict[str, Any]:
+        try:
+            app_param = b64u_decode(str(req.get("appParam") or ""))
+            challenge = b64u_decode(str(req.get("challengeParam") or ""))
+        except Exception:
+            return {"ok": False, "error": "Invalid U2F parameters"}
+        if len(app_param) != 32 or len(challenge) != 32:
+            return {"ok": False, "error": "Invalid U2F parameter length"}
+
+        pending = {
+            "requestId": str(req.get("requestId") or "") or b64u_encode(os.urandom(12)),
+            "kind": "create",
+            "rpId": "u2f-" + b64u_encode(app_param)[:12],
+            "rpName": "Security key",
+            "username": "",
+            "origin": "",
+            "accounts": [],
+            "startedAt": time.time(),
+        }
+        decision = self._request_approval(pending, self._ctap_timeout(req.get("timeout")))
+        if not decision.get("approved"):
+            return {"ok": False, "error": "NotAllowedError"}
+
+        key = _make_private_key("ES256")
+        credential_id = os.urandom(32)
+        numbers = key.public_key().public_numbers()
+        public_key = b"\x04" + numbers.x.to_bytes(32, "big") + numbers.y.to_bytes(32, "big")
+        signature = _sign(key, "ES256", app_param + challenge + credential_id + public_key)
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        record = {
+            "id": b64u_encode(credential_id),
+            "rpId": "",
+            "rpIdHash": b64u_encode(app_param),
+            "rpName": "Security key",
+            "username": "",
+            "displayName": "",
+            "userHandle": "",
+            "alg": "ES256",
+            "coseAlg": -7,
+            "publicKeyCose": b64u_encode(_cose_public_key_bytes(key, "ES256")),
+            "privateKeyPem": _private_key_pem(key),
+            "discoverable": False,
+            "credProtect": 1,
+            "hmacSecret": False,
+            "prfSecret": "",
+            "signCount": 0,
+            "createdAt": now,
+            "lastUsedAt": now,
+            "source": "browser",
+            "browserUsable": True,
+        }
+        with self._lock:
+            self._vault.setdefault("credentials", []).insert(0, record)
+            self._vault["recent"] = (
+                [{"rpId": record["rpId"], "action": "Created", "time": time.strftime("%H:%M")}]
+                + self._vault.get("recent", [])
+            )[:8]
+            self._save_vault()
+            self._publish_state()
+
+        return {
+            "ok": True,
+            "keyHandle": b64u_encode(credential_id),
+            "publicKey": b64u_encode(public_key),
+            "signature": b64u_encode(signature),
+            "certificate": b64u_encode(self._u2f_cert_der(key)),
+        }
+
+    def _handle_u2f_authenticate(self, req: dict[str, Any]) -> dict[str, Any]:
+        try:
+            app_param = b64u_decode(str(req.get("appParam") or ""))
+            challenge = b64u_decode(str(req.get("challengeParam") or ""))
+            key_handle = b64u_decode(str(req.get("keyHandle") or ""))
+        except Exception:
+            return {"ok": False, "recognized": False, "error": "Invalid U2F parameters"}
+        if len(app_param) != 32 or len(challenge) != 32 or not key_handle:
+            return {"ok": False, "recognized": False, "error": "Invalid U2F parameter length"}
+
+        key_handle_b64 = b64u_encode(key_handle)
+        with self._lock:
+            record = next(
+                (item for item in self._vault.get("credentials", []) if item.get("id") == key_handle_b64),
+                None,
+            )
+            record = dict(record) if record else None
+        if record is None or not record.get("privateKeyPem"):
+            return {"ok": False, "recognized": False, "error": "WrongData"}
+
+        rp_match = record.get("rpIdHash") == b64u_encode(app_param) or (
+            bool(record.get("rpId"))
+            and hashlib.sha256(record["rpId"].encode("utf-8")).digest() == app_param
+        )
+        if str(req.get("mode") or "sign") == "check":
+            return {"ok": True, "recognized": True, "rpMatch": rp_match}
+        if not rp_match or record.get("alg", "ES256") != "ES256":
+            return {"ok": False, "recognized": True, "rpMatch": rp_match, "error": "WrongData"}
+
+        pending = {
+            "requestId": str(req.get("requestId") or "") or b64u_encode(os.urandom(12)),
+            "kind": "get",
+            "rpId": record.get("rpId") or ("u2f-" + b64u_encode(app_param)[:12]),
+            "rpName": record.get("rpName", ""),
+            "username": record.get("username", ""),
+            "origin": "",
+            "accounts": [
+                {
+                    "id": record["id"],
+                    "username": record.get("username", ""),
+                    "displayName": record.get("displayName", ""),
+                }
+            ],
+            "startedAt": time.time(),
+        }
+        decision = self._request_approval(pending, self._ctap_timeout(req.get("timeout")))
+        if not decision.get("approved"):
+            return {"ok": False, "recognized": True, "rpMatch": True, "error": "NotAllowedError"}
+
+        with self._lock:
+            target = next(
+                (item for item in self._vault.get("credentials", []) if item.get("id") == key_handle_b64),
+                None,
+            )
+            if target is None:
+                return {"ok": False, "recognized": False, "error": "WrongData"}
+            target["signCount"] = _safe_int(target.get("signCount"), 0) + 1
+            target["lastUsedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            sign_count = target["signCount"]
+            key = _load_private_key(target["privateKeyPem"])
+            self._vault["recent"] = (
+                [{"rpId": record.get("rpId", ""), "action": "Signed in", "time": time.strftime("%H:%M")}]
+                + self._vault.get("recent", [])
+            )[:8]
+            self._save_vault()
+            self._publish_state()
+
+        presence = 0x01
+        signature = _sign(
+            key,
+            "ES256",
+            app_param + bytes([presence]) + sign_count.to_bytes(4, "big") + challenge,
+        )
+        return {
+            "ok": True,
+            "recognized": True,
+            "rpMatch": True,
+            "presence": presence,
+            "counter": sign_count,
+            "signature": b64u_encode(signature),
+        }
+
     def create_credential(
         self,
         prepared: dict[str, Any],
@@ -1320,7 +1717,15 @@ class PasskeyDaemon:
         alg = prepared["alg"]
         key = _make_private_key(alg)
         cose = _cose_public_key_bytes(key, alg)
-        client_data = _client_data("create", prepared["challenge"], prepared["origin"])
+        if prepared.get("clientDataHash"):
+            # CTAP2 path: the browser already built clientDataJSON and only
+            # hands us its hash. The placeholder is never sent to a relying
+            # party; the attestation below signs the real hash.
+            client_data = b"{}"
+            client_data_hash = b64u_decode(str(prepared["clientDataHash"]))
+        else:
+            client_data = _client_data("create", prepared["challenge"], prepared["origin"])
+            client_data_hash = hashlib.sha256(client_data).digest()
         flags = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS | FLAG_AT
         if not user_verified:
             flags &= ~FLAG_UV
@@ -1331,13 +1736,17 @@ class PasskeyDaemon:
             0,
             attested=(credential_id, cose),
         )
-        fmt = "packed" if prepared.get("attestation") in ("direct", "enterprise") else "none"
+        fmt = (
+            "packed"
+            if prepared.get("attestation") in ("direct", "enterprise", "packed")
+            else "none"
+        )
         attestation = _attestation_object(
             fmt,
             auth_data,
             key,
             alg,
-            hashlib.sha256(client_data).digest(),
+            client_data_hash,
         )
 
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -1406,6 +1815,7 @@ class PasskeyDaemon:
         prepared: dict[str, Any],
         credential_id: str,
         user_verified: bool = True,
+        up: bool = True,
     ) -> dict[str, Any]:
         with self._lock:
             record = next(
@@ -1423,7 +1833,12 @@ class PasskeyDaemon:
             sign_count = record["signCount"]
             key = _load_private_key(record["privateKeyPem"])
 
-        client_data = _client_data("get", prepared["challenge"], prepared["origin"])
+        if prepared.get("clientDataHash"):
+            client_data = b"{}"
+            client_data_hash = b64u_decode(str(prepared["clientDataHash"]))
+        else:
+            client_data = _client_data("get", prepared["challenge"], prepared["origin"])
+            client_data_hash = hashlib.sha256(client_data).digest()
         extensions = prepared.get("extensions") or {}
         client_extensions: dict[str, Any] = {}
         prf = extensions.get("prf") if isinstance(extensions, dict) else None
@@ -1463,20 +1878,47 @@ class PasskeyDaemon:
             if outputs:
                 client_extensions["hmacGetSecret"] = client_outputs
 
-        flags = FLAG_UP | FLAG_BE | FLAG_BS
-        if user_verified:
-            flags |= FLAG_UV
+        # CTAP2 hmac-secret: outputs belong in authenticatorData extensions
+        # (key "hmac-secret" -> {1: output1, 2: output2}). The browser shim
+        # path keeps PRF results in clientExtensionResults instead.
+        auth_extensions: dict[str, Any] | None = None
+        ctap_hmac = extensions.get("hmac-secret") if isinstance(extensions, dict) else None
+        if prepared.get("clientDataHash") and isinstance(ctap_hmac, dict):
+            secret = b64u_decode(record.get("prfSecret") or "") if record.get("prfSecret") else b""
+            if not secret:
+                secret = hashlib.sha256(record["id"].encode("ascii")).digest()
+            outputs_ctap: dict[int, bytes] = {}
+            for index in (1, 2):
+                salt = ctap_hmac.get(index) or ctap_hmac.get(str(index))
+                if not salt:
+                    continue
+                try:
+                    salt_bytes = b64u_decode(str(salt))
+                except Exception:
+                    continue
+                outputs_ctap[index] = hmac.new(secret, salt_bytes, hashlib.sha256).digest()
+            if outputs_ctap:
+                auth_extensions = {"hmac-secret": outputs_ctap}
 
-        # PRF / hmac-secret results are client extension outputs for the shim.
-        # Keep authenticatorData free of non-standard extension keys so relying
-        # parties that parse authData extensions stay interoperable.
+        flags = FLAG_BE | FLAG_BS
+        if up:
+            flags |= FLAG_UP
+        if user_verified and up:
+            flags |= FLAG_UV
+        if auth_extensions:
+            flags |= FLAG_ED
+
+        # On the shim path PRF results stay out of authenticatorData so the
+        # signed bytes stay minimal; on the CTAP path the browser reads the
+        # hmac-secret outputs from the extension data above.
         auth_data = _auth_data(
             prepared["rpId"],
             flags,
             sign_count,
+            extensions=auth_extensions,
         )
         alg = record.get("alg", "ES256")
-        signature = _sign(key, alg, auth_data + hashlib.sha256(client_data).digest())
+        signature = _sign(key, alg, auth_data + client_data_hash)
 
         with self._lock:
             target = next(
@@ -1609,6 +2051,39 @@ class PasskeyDaemon:
             except Exception:
                 pass
 
+    def _start_hid(self) -> None:
+        """Start the virtual FIDO2 HID authenticator when possible.
+
+        This is what lets Chrome's and Firefox's *native* passkey prompts
+        find Linux Passkey as a security-key-like device and then trigger
+        the fingerprint/polkit approval. Failure is never fatal: the
+        extension bridge keeps working on its own.
+        """
+        self._hid_active = False
+        self._hid_authenticator = None
+        if os.environ.get("LINUX_PASSKEY_DISABLE_HID") == "1":
+            return
+        if not os.path.exists("/dev/uhid") or not os.access("/dev/uhid", os.R_OK | os.W_OK):
+            print(
+                "passkeyd: /dev/uhid is not accessible; virtual HID authenticator "
+                "disabled (install packaging/udev/99-linux-passkey-uhid.rules and "
+                "add your user to the input group, then log in again)",
+                file=sys.stderr,
+                flush=True,
+            )
+            return
+        module = _load_hid_module()
+        if module is None:
+            return
+        try:
+            authenticator = module.UhidAuthenticator(str(self.socket_path))
+            authenticator.start()
+        except Exception as exc:
+            print(f"passkeyd: could not start HID authenticator: {exc}", file=sys.stderr, flush=True)
+            return
+        self._hid_authenticator = authenticator
+        self._hid_active = True
+
     def serve(self) -> None:
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.runtime_dir, 0o700)
@@ -1620,6 +2095,9 @@ class PasskeyDaemon:
             os.chmod(self.socket_path, 0o600)
             server.listen(16)
             print(f"passkeyd {VERSION} listening on {self.socket_path}", flush=True)
+            self._start_hid()
+            if self._hid_active:
+                print("passkeyd: virtual FIDO2 HID authenticator active", flush=True)
             while True:
                 conn, _address = server.accept()
                 threading.Thread(
@@ -1638,6 +2116,50 @@ class PasskeyDaemon:
                     self.socket_path.unlink()
                 except Exception:
                     pass
+
+
+def _load_hid_module() -> Any | None:
+    """Load uhid_authenticator from the install layout, if present.
+
+    Candidates are tried in priority order (explicit override, the directory
+    containing this file, then the lib dirs used by the per-user and system
+    installers) so a stale copy elsewhere cannot shadow the current one.
+    """
+    import importlib.util
+
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here,
+        here / "linux-passkey",
+        Path.home() / ".local" / "lib" / "linux-passkey",
+        Path("/usr/lib/linux-passkey"),
+    ]
+    env_dir = os.environ.get("LINUX_PASSKEY_MODULE_DIR")
+    if env_dir:
+        candidates.insert(0, Path(env_dir))
+
+    last_error: Exception | None = None
+    for candidate in candidates:
+        module_file = candidate / "uhid_authenticator.py"
+        if not module_file.exists():
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("uhid_authenticator", module_file)
+            if spec is None or spec.loader is None:
+                continue
+            module = importlib.util.module_from_spec(spec)
+            sys.modules.setdefault("uhid_authenticator", module)
+            spec.loader.exec_module(module)
+            return module
+        except Exception as exc:  # keep trying other locations
+            last_error = exc
+    if last_error is not None:
+        print(
+            f"passkeyd: uhid_authenticator module unavailable: {last_error}",
+            file=sys.stderr,
+            flush=True,
+        )
+    return None
 
 
 def main() -> int:

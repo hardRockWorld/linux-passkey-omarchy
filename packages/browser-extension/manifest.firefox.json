@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Linux Passkey",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Bridges page WebAuthn passkey requests to the Linux Passkey service (passkeyd) for Windows Hello-style authentication on Linux and Omarchy.",
   "permissions": [
     "nativeMessaging"

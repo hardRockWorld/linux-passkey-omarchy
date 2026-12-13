@@ -1,12 +1,23 @@
-# Browser Extension
+# Browser Integration
 
-The extension is the bridge between a web page’s WebAuthn calls and the local
-`passkeyd` service. As of 0.2.0 it returns real, standards-shaped WebAuthn
-objects: ES256/EdDSA attestations, assertion signatures, discoverable
-credentials, user handles, and PRF output.
+Browsers reach Linux Passkey through two independent paths:
 
-It is still a page-level shim. It does not become the browser’s native platform
-authenticator; see [What the extension cannot do](#what-the-extension-cannot-do).
+1. **Virtual HID authenticator (native browser flows).** `passkeyd` creates a
+   virtual FIDO2 HID device through Linux `uhid`
+   (`packages/linux-passkey/uhid_authenticator.py`). Chrome and Firefox
+   discover it like a USB security key, so their *own* passkey prompts —
+   setup, “login with passkey”, and authenticator selection — call `passkeyd`,
+   which then asks for your fingerprint through the desktop polkit prompt.
+   This path needs no extension. See
+   [Virtual HID authenticator](#virtual-hid-authenticator).
+2. **WebExtension bridge (page JavaScript flows).** The extension patches the
+   page’s `navigator.credentials` calls and returns real, standards-shaped
+   WebAuthn objects (ES256/EdDSA attestations, assertion signatures,
+   discoverable credentials, user handles, PRF output). This covers sites
+   that specifically request a *platform* authenticator and the
+   `isUserVerifyingPlatformAuthenticatorAvailable()` check.
+
+Both paths share the same vault and approval flow in `passkeyd`.
 
 ## Files
 
@@ -163,22 +174,57 @@ If the daemon responds with `ok: false` and no fallback, the shim throws a
 `DOMException` with the daemon’s error name (`NotAllowedError`,
 `InvalidStateError`, `SecurityError`, and so on).
 
-## What the extension cannot do
+## Virtual HID authenticator
+
+`uhid_authenticator.py` runs inside `passkeyd` (same process, own threads) and
+presents a CTAP2 HID device (vendor `1209`, product `6c70`, FIDO usage page
+`0xF1D0`) over `/dev/uhid`. It speaks CTAPHID framing and CTAP2/CBOR
+(`authenticatorMakeCredential`, `authenticatorGetAssertion`,
+`authenticatorGetInfo`, `authenticatorGetNextAssertion`), plus CTAP1/U2F over
+`CTAPHID_MSG` for hosts that register that way (observed in Chrome). Requests
+are forwarded to `passkeyd` over its Unix socket (`ctap_*` operations), so the
+vault, keys, and fingerprint approval are shared with the extension path.
+`authenticatorReset` is deliberately refused — credentials are never wiped over
+HID.
+
+Setup requirements (the installer handles both, with one admin prompt):
+
+- the udev rule in `packaging/udev/99-linux-passkey-uhid.rules`, granting your
+  session access to `/dev/uhid` and the virtual `hidraw` device;
+- membership in the `input` group, then **one logout/login (or reboot)** so
+  your desktop session and browsers pick up the group — until then the device
+  stays disabled and only the extension path works.
+
+Check with `linux-passkey-ctl ping`: `uhidAvailable` (device node accessible)
+and `hidActive` (virtual device created) tell you which side is missing. Set
+`LINUX_PASSKEY_DISABLE_HID=1` to turn the virtual device off, and
+`LINUX_PASSKEY_HID_DEBUG=1` for per-packet debug logs in the service journal.
+
+Behaviour notes:
+
+- The device appears to browsers as a *roaming* (security-key style)
+  authenticator, not a platform one. Chrome’s own dialog may ask you to pick
+  “security key” before touching it; after that, `passkeyd` prompts for your
+  fingerprint. Requests that insist on `authenticatorAttachment: "platform"`
+  still need the extension shim.
+- Conditional-mediation (autofill) logins pass through to the browser in the
+  shim; the browser’s conditional UI can then use this HID device once you
+  pick the account. Nothing happens automatically — picking the account is
+  the user-presence gesture.
+- Firefox is served entirely by this path for native logins, which matters
+  because the Firefox add-on is temporary (see above) and disappears on
+  restart.
+
+## What the extension still cannot do
 
 A browser does not expose an extension API that replaces its platform
-authenticator. That means this extension **cannot**:
-
-- add Linux Passkey to Chrome’s or Firefox’s own passkey chooser;
-- satisfy the browser’s native conditional-UI / autofill passkey flow;
-- make the browser’s “use a passkey” button call `passkeyd`;
-- appear as a system-level authenticator to non-browser apps.
-
-Those flows need a virtual CTAP2 HID authenticator (Linux `uhid`) or browser
-integration. The page-level shim covers sites that call
-`navigator.credentials` in their own JavaScript, which includes most WebAuthn
-implementations. Sites that only expose a browser-managed passkey button and
-never call `navigator.credentials` from page code will keep using the browser’s
-native prompt.
+authenticator. The shim therefore still cannot satisfy
+`authenticatorAttachment: "platform"` requests *in the browser’s native UI* —
+but it intercepts the page-level call itself, so sites calling
+`navigator.credentials` from their own JavaScript still work (that includes
+most WebAuthn implementations). For browser-managed flows that never touch
+page JavaScript, use the virtual HID authenticator above. Neither path makes
+Linux Passkey appear to non-browser applications.
 
 ## Permissions and privacy
 
@@ -196,13 +242,20 @@ native prompt.
 - **Firefox**: `about:debugging#/runtime/this-firefox` → **Inspect**.
 - **Daemon reachability**: `linux-passkey-ctl ping` and
   `linux-passkey-ctl status`.
+- **Virtual HID device**: `linux-passkey-ctl ping` shows `uhidAvailable` and
+  `hidActive`; `ls /dev/hidraw*` should show the `1209:6c70` device while the
+  service runs; `journalctl --user -u passkeyd.service` logs HID errors (and
+  per-packet traffic with `LINUX_PASSKEY_HID_DEBUG=1`).
 - **Native host**: exercise it directly with a length-prefixed JSON message, or
   check `journalctl --user -u passkeyd.service`.
 - **State**: `cat "${XDG_RUNTIME_DIR:-/tmp}/linux-passkey/state.json"`.
 
 If a site still shows its own passkey dialog, the site is using a
-browser-managed flow that the shim cannot intercept, or the request was
-conditional/cross-platform and intentionally passed through.
+browser-managed flow: the shim cannot intercept it, so check the virtual HID
+path (`hidActive` in `linux-passkey-ctl ping`, input-group membership, and a
+session started after joining the group). Conditional/cross-platform
+page-level requests intentionally pass through to the browser, which can then
+use the HID device.
 
 ## Uninstalling
 

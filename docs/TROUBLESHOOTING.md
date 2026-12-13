@@ -134,27 +134,41 @@ Release Firefox will not install an unsigned `.xpi`. Use
 package through [Mozilla Add-ons](https://addons.mozilla.org/developers/). See
 [BROWSER-EXTENSION.md](BROWSER-EXTENSION.md).
 
-## A website rejects the passkey
+## Browser does not detect the fingerprint reader / passkey login fails
 
-Check these in order:
+Browsers find Linux Passkey natively through the virtual HID device. If the
+browser’s own passkey prompt says no authenticator was found (or never offers
+Linux Passkey), check in order:
 
-1. **Is the service running and reachable?**
+1. **Is the virtual device active?**
+   ```bash
+   linux-passkey-ctl ping        # uhidAvailable + hidActive should be true
+   ls -l /dev/hidraw*            # expect a 1209:6c70 device while passkeyd runs
+   journalctl --user -u passkeyd.service | tail
+   ```
+2. **Permissions.** `/dev/uhid` and the virtual `hidraw` node need the udev
+   rule (`packaging/udev/99-linux-passkey-uhid.rules`, installed by setup) and
+   your user in the `input` group — effective only from your *next* login
+   session. If you added the group recently, log out and back in (or reboot)
+   and restart the browsers. `id -Gn` in the browser’s session should list
+   `input`.
+3. **Chrome asks you to pick a “security key”.** The virtual device is a
+   roaming authenticator; Chrome may show its selection dialog first. Choose
+   the security-key option, then complete the fingerprint prompt. Requests
+   pinned to `authenticatorAttachment: "platform"` need the extension loaded.
+4. **Is the service running and reachable?**
    ```bash
    linux-passkey-ctl ping
    ```
-2. **Did the site return a browser-native prompt instead of the Linux Passkey
-   app?** Then the site uses a browser-managed passkey flow (native chooser,
-   autofill, or conditional UI). An extension cannot redirect that flow; it
-   needs a virtual CTAP2 HID authenticator. Use a hardware key or your phone
-   for those sites.
-3. **Does the site call `navigator.credentials` from page JavaScript?** The shim
-   only sees those calls. A site that only renders the browser’s built-in
-   passkey button is not interceptable.
-4. **Did the daemon return `NotAllowedError`?** The approval was denied,
+5. **Did the daemon return `NotAllowedError`?** The approval was denied,
    cancelled, or timed out. Try again and complete the polkit prompt.
-5. **Did the site require hardware attestation?** Linux Passkey uses `none` or
+6. **Did the site require hardware attestation?** Linux Passkey uses `none` or
    `packed` self-attestation, which some relying parties reject for
    high-assurance accounts.
+
+For page-level flows the extension shim only sees `navigator.credentials`
+calls made from page JavaScript; conditional-mediation requests pass through
+to the browser (whose conditional UI can then use the HID device).
 
 Open the browser console and the extension’s service-worker console for
 `linux-passkey` errors. Contributions to CTAP2/WebAuthn conformance are

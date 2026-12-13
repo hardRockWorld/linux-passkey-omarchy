@@ -31,7 +31,7 @@
   <div class="preview-banner">
     <div class="wrap">
       <strong>Developer preview.</strong>
-      <span>The desktop app and approval flow work today. Page-level WebAuthn now works; the browser’s own passkey UI does not.</span>
+      <span>The desktop app and approval flow work today. Browsers find Linux Passkey natively as a virtual security key, and page-level WebAuthn works too.</span>
       <a href="#status">What works?</a>
     </div>
   </div>
@@ -140,7 +140,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c2.2 2.4 3.3 5.4 3.3 9S14.2 18.6 12 21c-2.2-2.4-3.3-5.4-3.3-9S9.8 5.4 12 3z"/></svg>
           </span>
           <h3>Browser bridge <span class="tag">Experimental</span></h3>
-          <p>Chromium-family and Firefox extensions forward page-level WebAuthn requests and return real ES256/EdDSA <code>PublicKeyCredential</code> responses. The browser’s native passkey chooser and autofill still cannot be redirected.</p>
+          <p>Chromium-family and Firefox extensions forward page-level WebAuthn requests and return real ES256/EdDSA <code>PublicKeyCredential</code> responses. Native browser prompts use the virtual HID device instead.</p>
         </article>
       </div>
     </section>
@@ -151,8 +151,8 @@
         <h2>A working desktop preview, not a finished authenticator.</h2>
         <p>
           Linux Passkey is a developer preview. The desktop app, vault, approval flow,
-          installer, and Omarchy widget work. Page-level WebAuthn in the browser bridge
-          now produces real signatures; the browser’s native passkey UI is the remaining gap.
+          installer, and Omarchy widget work. Browsers reach it natively through a
+          virtual HID authenticator and through the page-level extension bridge.
         </p>
       </div>
 
@@ -166,6 +166,7 @@
             <li><code>passkeyd</code> user service and <code>linux-passkey-ctl</code></li>
             <li>Omarchy <code>local.passkey</code> bar widget</li>
             <li>Page-level WebAuthn create/get with ES256/EdDSA signatures</li>
+            <li>Native browser passkey prompts via the virtual HID authenticator (CTAP2 + U2F)</li>
             <li>One-command installer, uninstaller, and Arch package</li>
           </ul>
         </article>
@@ -173,8 +174,8 @@
         <article class="status-card experimental">
           <h3>Still experimental</h3>
           <ul>
-            <li>Browser-native passkey chooser, autofill, and conditional UI cannot call Linux Passkey</li>
-            <li>Would need a virtual CTAP2 HID authenticator or browser integration</li>
+            <li>Virtual HID device needs the udev rule + input group and one logout/login</li>
+            <li>Platform-only WebAuthn requests still need the browser extension</li>
             <li>No TPM or hardware-backed key storage</li>
             <li>Firefox needs a temporary add-on or Mozilla signing</li>
             <li>No CTAP2 PIN protocols or credential management</li>

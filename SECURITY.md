@@ -12,10 +12,9 @@ volunteer project, so allow reasonable time before disclosure.
 ## Scope and status
 
 Linux Passkey is a **developer preview** and is not a production authenticator.
-The browser bridge now produces real ES256/EdDSA WebAuthn create/get responses
-for page-level `navigator.credentials` calls, but browser extensions cannot
-replace the browser’s native platform authenticator, so native passkey UI,
-autofill, and conditional UI are not covered. Read
+Browsers reach it two ways — the extension shim for page-level
+`navigator.credentials` calls, and a virtual FIDO2 HID device for native
+passkey prompts — both producing real ES256/EdDSA WebAuthn responses. Read
 [docs/SECURITY.md](docs/SECURITY.md) for the threat model, protections, and
 known limitations before relying on it.
 

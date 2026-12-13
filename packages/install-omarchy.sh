@@ -53,8 +53,14 @@ echo "Installing the desktop app to $PREFIX..."
 cmake --install "$BUILD_DIR" --prefix "$PREFIX"
 
 echo "Installing the daemon, CLI and native messaging host..."
-install -d -m 0755 "$PREFIX/bin" "$PREFIX/share/linux-passkey"
+install -d -m 0755 "$PREFIX/bin" "$PREFIX/share/linux-passkey" "$PREFIX/lib/linux-passkey"
 install -m 0755 "$ROOT_DIR/packages/linux-passkey/passkeyd.py" "$PREFIX/bin/passkeyd"
+# Virtual FIDO2 HID authenticator module (loaded by passkeyd at startup).
+install -m 0755 "$ROOT_DIR/packages/linux-passkey/uhid_authenticator.py" "$PREFIX/bin/uhid_authenticator.py"
+install -m 0644 "$ROOT_DIR/packages/linux-passkey/uhid_authenticator.py" "$PREFIX/lib/linux-passkey/uhid_authenticator.py"
+install -d -m 0755 "$PREFIX/share/linux-passkey/udev"
+install -m 0644 "$ROOT_DIR/packaging/udev/99-linux-passkey-uhid.rules" \
+  "$PREFIX/share/linux-passkey/udev/99-linux-passkey-uhid.rules"
 install -m 0755 "$ROOT_DIR/packages/linux-passkey/linux-passkey-ctl" "$PREFIX/bin/linux-passkey-ctl"
 install -m 0755 "$ROOT_DIR/packages/linux-passkey/native_host.py" "$PREFIX/share/linux-passkey/native_host.py"
 install -m 0755 "$ROOT_DIR/packages/linux-passkey-setup" "$PREFIX/bin/linux-passkey-setup"
@@ -95,4 +101,9 @@ For browser passkey requests, load the extension once:
 
 Check the service with:
   linux-passkey-ctl status
+
+Browsers also discover Linux Passkey natively as a virtual security key
+(virtual FIDO2 HID device). Setup installs a udev rule and adds your user to
+the input group for that; log out and back in (or reboot) once so the group
+membership applies to your desktop session and browsers.
 EOF
