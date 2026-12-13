@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0f0d">
+
+  <title>Linux Passkey — Windows Hello-style passkeys for Arch Linux and Omarchy</title>
+  <meta name="description" content="A native passkey manager, local approval daemon, and Omarchy bar widget for Arch Linux. Approve with your login password or fingerprint. Developer preview.">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Linux Passkey">
+  <meta property="og:title" content="Linux Passkey — Windows Hello-style passkeys for Arch Linux">
+  <meta property="og:description" content="A native passkey manager, local approval daemon, and Omarchy bar widget. Developer preview.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/hardRockWorld/linux-passkey-omarchy/main/docs/screenshots/app.png">
+  <meta name="twitter:card" content="summary_large_image">
+
+  <link rel="icon" type="image/svg+xml" href="assets/passkeys.svg">
+  <link rel="preload" as="image" href="assets/app.png">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <div class="preview-banner">
+    <div class="wrap">
+      <strong>Developer preview.</strong>
+      <span>The desktop app and approval flow work today. The browser bridge is still experimental.</span>
+      <a href="#status">What works?</a>
+    </div>
+  </div>
+
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="#top" aria-label="Linux Passkey home">
+        <img src="assets/passkeys.svg" alt="" width="30" height="30">
+        <span>Linux Passkey</span>
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#status">Status</a>
+        <a href="#install">Install</a>
+        <a href="#downloads">Downloads</a>
+        <a href="#docs">Docs</a>
+        <a class="external" href="https://github.com/hardRockWorld/linux-passkey-omarchy">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" id="top">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span> Arch Linux · Omarchy · local-only</p>
+        <h1>Passkeys on Linux, with <span class="accent-text">Windows Hello-style</span> approval.</h1>
+        <p class="lede">
+          Linux Passkey is a native Qt manager, a local approval daemon, and an Omarchy bar
+          widget. Keep credentials encrypted on your machine and approve with your login
+          password or fingerprint — no phone, hardware key, or cloud account required.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.1.0/linux-passkey-omarchy-0.1.0.tar.gz">
+            Download 0.1.0
+          </a>
+          <a class="button" href="https://github.com/hardRockWorld/linux-passkey-omarchy">View on GitHub</a>
+        </div>
+        <ul class="hero-meta">
+          <li>MIT licensed</li>
+          <li>Arch x86_64</li>
+          <li>No telemetry</li>
+        </ul>
+      </div>
+
+      <figure class="hero-shot">
+        <div class="shot-frame">
+          <img src="assets/app.png" width="960" height="680" alt="The Passkeys manager showing stored passkeys, filters, and service status." fetchpriority="high">
+        </div>
+        <figcaption>The Passkeys manager, following the live Omarchy theme.</figcaption>
+      </figure>
+    </section>
+
+    <section class="section wrap" id="features">
+      <div class="section-head">
+        <p class="kicker">Small, auditable pieces</p>
+        <h2>One local workflow for passkeys.</h2>
+        <p>
+          No account, no telemetry, and no network calls from the service. Just a native app,
+          a local daemon, and the desktop you already use.
+        </p>
+      </div>
+
+      <div class="feature-grid">
+        <article class="feature-card">
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 9h4M7 13h7"/></svg>
+          </span>
+          <h3>Native Qt 6 manager</h3>
+          <p>Search, filter, inspect, and delete stored passkeys. The app follows your Omarchy theme, language, and corner radius live.</p>
+        </article>
+
+        <article class="feature-card">
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.4-3 7.4-7 9-4-1.6-7-4.6-7-9V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.4-3.6"/></svg>
+          </span>
+          <h3>Encrypted local vault</h3>
+          <p><code>passkeyd</code> seals credentials with AES-256-GCM. The master key lives in your login keyring when <code>secret-tool</code> is available.</p>
+        </article>
+
+        <article class="feature-card">
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20c.8-3.4 3.2-5.2 6.5-5.2s5.7 1.8 6.5 5.2"/></svg>
+          </span>
+          <h3>Password or fingerprint</h3>
+          <p>Approval requests go through polkit, so they use your desktop credentials or an enrolled fingerprint through the agent you already trust.</p>
+        </article>
+
+        <article class="feature-card">
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="18" cy="18" r="2"/></svg>
+          </span>
+          <h3>Omarchy bar widget</h3>
+          <p>Service status, recent activity, and approval prompts sit in the bar, with an account chooser for discoverable passkeys.</p>
+        </article>
+
+        <article class="feature-card">
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>
+          </span>
+          <h3>Scriptable CLI</h3>
+          <p><code>linux-passkey-ctl</code> handles status, listing, approval, denial, policy, deletion, and reset. Useful for scripts and the widget.</p>
+        </article>
+
+        <article class="feature-card">
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c2.2 2.4 3.3 5.4 3.3 9S14.2 18.6 12 21c-2.2-2.4-3.3-5.4-3.3-9S9.8 5.4 12 3z"/></svg>
+          </span>
+          <h3>Browser bridge <span class="tag">Experimental</span></h3>
+          <p>Chromium-family and Firefox extensions forward WebAuthn requests to the local service. Approval works; standards-compliant signatures do not yet.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section wrap" id="status">
+      <div class="section-head">
+        <p class="kicker">Honest status</p>
+        <h2>A working desktop preview, not a finished authenticator.</h2>
+        <p>
+          Linux Passkey is a developer preview. The desktop app, vault, approval flow,
+          installer, and Omarchy widget work. The browser bridge is the unfinished part.
+        </p>
+      </div>
+
+      <div class="status-grid">
+        <article class="status-card working">
+          <h3>Working today</h3>
+          <ul>
+            <li>Native Passkeys manager with search, filters, and deletion</li>
+            <li>AES-256-GCM encrypted vault and keyring-backed master key</li>
+            <li>polkit approval with password or fingerprint</li>
+            <li><code>passkeyd</code> user service and <code>linux-passkey-ctl</code></li>
+            <li>Omarchy <code>local.passkey</code> bar widget</li>
+            <li>One-command installer, uninstaller, and Arch package</li>
+          </ul>
+        </article>
+
+        <article class="status-card experimental">
+          <h3>Still experimental</h3>
+          <ul>
+            <li>The browser bridge returns a simplified response, not a <code>PublicKeyCredential</code></li>
+            <li>No standards-compliant WebAuthn attestation or assertion signatures</li>
+            <li>No TPM or hardware-backed key storage</li>
+            <li>Firefox needs a temporary add-on or Mozilla signing</li>
+            <li><code>credProtect</code>, <code>hmac-secret</code>/PRF, and CTAP credential management are incomplete</li>
+          </ul>
+        </article>
+      </div>
+
+      <p class="callout">
+        <strong>Don’t use Linux Passkey for accounts you depend on yet.</strong>
+        For production passkeys today, use a hardware security key or your phone.
+        Read the <a href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/SECURITY.md">security notes</a>.
+      </p>
+    </section>
+
+    <section class="section wrap" id="install">
+      <div class="section-head">
+        <p class="kicker">Install</p>
+        <h2>Running on Arch in a few minutes.</h2>
+        <p>
+          The default install is per-user under <code>~/.local</code> and does not need root.
+          Only installing the Arch package asks for your password.
+        </p>
+      </div>
+
+      <div class="install-grid">
+        <article class="step">
+          <div class="step-head">
+            <span class="step-num" aria-hidden="true">1</span>
+            <h3>Install dependencies</h3>
+          </div>
+          <p>Runtime packages, build tools, polkit, and the keyring helper.</p>
+          <div class="code-block">
+            <pre><code>sudo pacman -S --needed \
+  base-devel cmake qt6-base qt6-declarative qt6-svg \
+  python python-cryptography polkit libsecret</code></pre>
+            <button class="copy-btn" type="button" aria-label="Copy dependency command">Copy</button>
+          </div>
+        </article>
+
+        <article class="step">
+          <div class="step-head">
+            <span class="step-num" aria-hidden="true">2</span>
+            <h3>Download and install</h3>
+          </div>
+          <p>The installer builds the app and configures the per-user pieces.</p>
+          <div class="code-block">
+            <pre><code>tar -xzf linux-passkey-omarchy-0.1.0.tar.gz
+cd linux-passkey-omarchy-0.1.0
+bash packages/install-omarchy.sh</code></pre>
+            <button class="copy-btn" type="button" aria-label="Copy install command">Copy</button>
+          </div>
+        </article>
+
+        <article class="step">
+          <div class="step-head">
+            <span class="step-num" aria-hidden="true">3</span>
+            <h3>Verify the service</h3>
+          </div>
+          <p>Check the daemon and the CLI before opening the manager.</p>
+          <div class="code-block">
+            <pre><code>linux-passkey-ctl status
+systemctl --user status passkeyd.service</code></pre>
+            <button class="copy-btn" type="button" aria-label="Copy verify command">Copy</button>
+          </div>
+        </article>
+      </div>
+
+      <div class="package-note">
+        <h3>Prefer a package?</h3>
+        <p>Install the prebuilt Arch package, then run the per-user setup once.</p>
+        <div class="code-block">
+          <pre><code>sudo pacman -U linux-passkey-omarchy-0.1.0-1-x86_64.pkg.tar.zst
+linux-passkey-setup</code></pre>
+          <button class="copy-btn" type="button" aria-label="Copy package command">Copy</button>
+        </div>
+        <p class="small">
+          A polkit authentication agent is required for approval. Omarchy ships one; on plain
+          Arch install one for your desktop. The browser extension needs one manual load step —
+          see the <a href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/BROWSER-EXTENSION.md">browser extension guide</a>.
+        </p>
+      </div>
+    </section>
+
+    <section class="section wrap" id="downloads">
+      <div class="section-head">
+        <p class="kicker">Downloads</p>
+        <h2>Get Linux Passkey 0.1.0.</h2>
+        <p>
+          Source bundle, prebuilt Arch package, and browser extension packages. Every asset is
+          listed with SHA-256 checksums on the release page.
+        </p>
+      </div>
+
+      <div class="download-grid">
+        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.1.0/linux-passkey-omarchy-0.1.0.tar.gz">
+          <span class="download-label">Recommended</span>
+          <div class="download-top">
+            <h3>Source bundle</h3>
+            <span class="download-arrow" aria-hidden="true">↗</span>
+          </div>
+          <p>Full source, installer, daemon, extensions, and documentation.</p>
+          <span class="download-file">linux-passkey-omarchy-0.1.0.tar.gz · 189 KB</span>
+        </a>
+
+        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.1.0/linux-passkey-omarchy-0.1.0-1-x86_64.pkg.tar.zst">
+          <span class="download-label">Arch package</span>
+          <div class="download-top">
+            <h3>Prebuilt x86_64 package</h3>
+            <span class="download-arrow" aria-hidden="true">↗</span>
+          </div>
+          <p>Install with <code>pacman -U</code>, then run <code>linux-passkey-setup</code>.</p>
+          <span class="download-file">linux-passkey-omarchy-0.1.0-1-x86_64.pkg.tar.zst · 113 KB</span>
+        </a>
+
+        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.1.0/linux-passkey-chrome-0.1.0.zip">
+          <span class="download-label">Browser extension</span>
+          <div class="download-top">
+            <h3>Chromium family</h3>
+            <span class="download-arrow" aria-hidden="true">↗</span>
+          </div>
+          <p>Chrome, Chromium, Brave, Edge, and Vivaldi. Experimental bridge.</p>
+          <span class="download-file">linux-passkey-chrome-0.1.0.zip · 2.3 KB</span>
+        </a>
+
+        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.1.0/linux-passkey-firefox-0.1.0.zip">
+          <span class="download-label">Browser extension</span>
+          <div class="download-top">
+            <h3>Firefox and LibreWolf</h3>
+            <span class="download-arrow" aria-hidden="true">↗</span>
+          </div>
+          <p>Load temporarily, or sign the package through Mozilla Add-ons. Experimental bridge.</p>
+          <span class="download-file">linux-passkey-firefox-0.1.0.zip · 2.4 KB</span>
+        </a>
+      </div>
+
+      <p class="release-link">
+        <a class="inline-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/tag/v0.1.0">Release notes, checksums, and every asset →</a>
+      </p>
+    </section>
+
+    <section class="section wrap" id="omarchy">
+      <div class="split">
+        <div>
+          <p class="kicker">Made for Omarchy</p>
+          <h2>Approval lives in your bar.</h2>
+          <p class="section-copy">
+            On Omarchy, the installer adds the <code>local.passkey</code> widget to the right side
+            of the bar. It shows whether <code>passkeyd</code> is running, lists recent activity,
+            and opens an approval card when a request arrives.
+          </p>
+          <p class="section-copy">
+            Because it uses <code>omarchy.polkit</code>, approval accepts your desktop password or
+            an enrolled fingerprint. On plain Arch the manager and service still work — the widget
+            is simply skipped.
+          </p>
+        </div>
+
+        <aside class="omarchy-panel" aria-label="Omarchy bar widget">
+          <div class="bar-mock" aria-hidden="true">
+            <span class="bar-dot"></span>
+            <span class="bar-name">passkeyd</span>
+            <span class="bar-chip">4 passkeys</span>
+            <span class="bar-action">Approve</span>
+          </div>
+          <h3>Add it manually</h3>
+          <p>If the widget did not appear, check and place it with the Omarchy CLI.</p>
+          <div class="code-block">
+            <pre><code>omarchy plugin validate ~/.config/omarchy/plugins/local.passkey
+omarchy bar put local.passkey --section right</code></pre>
+            <button class="copy-btn" type="button" aria-label="Copy Omarchy widget command">Copy</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section wrap" id="docs">
+      <div class="section-head">
+        <p class="kicker">Documentation</p>
+        <h2>Read before you install.</h2>
+        <p>The project is intentionally explicit about what works and what does not.</p>
+      </div>
+
+      <div class="doc-grid">
+        <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/INSTALL.md">
+          <span><strong>Install guide</strong><small>Dependencies, install methods, updates, uninstall</small></span>
+          <span aria-hidden="true">↗</span>
+        </a>
+        <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/ARCHITECTURE.md">
+          <span><strong>Architecture</strong><small>Components, IPC, data flow, vault format</small></span>
+          <span aria-hidden="true">↗</span>
+        </a>
+        <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/SECURITY.md">
+          <span><strong>Security and threat model</strong><small>Protections, limitations, cryptography</small></span>
+          <span aria-hidden="true">↗</span>
+        </a>
+        <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/BROWSER-EXTENSION.md">
+          <span><strong>Browser extension</strong><small>Loading, native messaging, signing, WebAuthn gap</small></span>
+          <span aria-hidden="true">↗</span>
+        </a>
+        <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/TROUBLESHOOTING.md">
+          <span><strong>Troubleshooting</strong><small>Service, polkit, browser, and widget failures</small></span>
+          <span aria-hidden="true">↗</span>
+        </a>
+        <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/CONTRIBUTING.md">
+          <span><strong>Contributing</strong><small>Development workflow and the WebAuthn work ahead</small></span>
+          <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-top">
+        <div>
+          <a class="brand" href="#top">
+            <img src="assets/passkeys.svg" alt="" width="28" height="28">
+            <span>Linux Passkey</span>
+          </a>
+          <p>Windows Hello-style passkeys for Arch Linux and Omarchy.</p>
+        </div>
+        <nav class="footer-links" aria-label="Footer">
+          <a href="https://github.com/hardRockWorld/linux-passkey-omarchy">GitHub</a>
+          <a href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases">Releases</a>
+          <a href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/LICENSE">License</a>
+          <a href="https://github.com/hardRockWorld/linux-passkey-omarchy/issues">Issues</a>
+        </nav>
+      </div>
+      <div class="footer-bottom">
+        <span>MIT licensed · © 2026 Gourab Mahapatra</span>
+        <span>Not affiliated with Arch Linux, Omarchy, Google, Mozilla, or Microsoft.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

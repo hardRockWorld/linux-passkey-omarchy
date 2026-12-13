@@ -274,6 +274,14 @@ The CI workflow builds and tests on `archlinux:latest` for every push and pull
 request. Release assets are built from a tag by
 [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
+The static landing page in `site/` needs no build step. Preview it locally:
+
+```bash
+python3 -m http.server -d site 8000
+```
+
+Netlify publishes `site/` using [`netlify.toml`](netlify.toml).
+
 Repository layout:
 
 ```text
@@ -291,6 +299,8 @@ packaging/
   passkeyd.service    System-wide user unit for the package
 scripts/
   package-release.sh  Source tarball, extension zips, binary, checksums
+site/                 Static landing page (Netlify, no build step)
+netlify.toml          Publish and security-header configuration
 docs/                 Install, architecture, security, browser, troubleshooting
 ```
 

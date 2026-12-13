@@ -1,0 +1,23 @@
+# Netlify configuration for the Linux Passkey landing page.
+# The site is plain HTML, CSS, and JavaScript: no build step is required.
+#
+# In the Netlify UI use:
+#   Base directory:    (empty)
+#   Build command:     (empty)
+#   Publish directory: site
+
+[build]
+  publish = "site"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
