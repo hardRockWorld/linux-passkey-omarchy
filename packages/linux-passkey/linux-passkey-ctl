@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""CLI control bridge used by Omarchy Shell widget and desktop shortcuts."""
+"""CLI control bridge used by the Omarchy Shell widget and desktop shortcuts."""
+
+from __future__ import annotations
 
 import json
 import os
@@ -8,40 +10,80 @@ import sys
 from pathlib import Path
 
 SOCKET_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "linux-passkey" / "passkeyd.sock"
+MAX_MESSAGE = 4 * 1024 * 1024
+TIMEOUT = 120.0
+
+USAGE = (
+    "Usage: linux-passkey-ctl "
+    "<ping|status|list|approve [credential-id]|deny|set-require-uv <0|1>|"
+    "set-auto-prompt <0|1>|delete <credential-id>|reset>"
+)
 
 
 def send(payload: dict) -> dict:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(TIMEOUT)
         sock.connect(str(SOCKET_PATH))
-        sock.sendall(json.dumps(payload).encode("utf-8"))
-        raw = sock.recv(65536)
-        return json.loads(raw.decode("utf-8"))
+        sock.sendall(json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n")
+
+        buffer = bytearray()
+        while b"\n" not in buffer and len(buffer) < MAX_MESSAGE:
+            try:
+                chunk = sock.recv(65536)
+            except socket.timeout:
+                break
+            if not chunk:
+                break
+            buffer.extend(chunk)
+
+    raw = bytes(buffer).split(b"\n", 1)[0].strip()
+    if not raw:
+        return {"ok": False, "error": "Empty response from passkeyd"}
+    return json.loads(raw.decode("utf-8"))
+
+
+def as_bool(value: str) -> bool:
+    return value.strip().lower() in ("1", "true", "yes", "on")
 
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("Usage: linux-passkey-ctl <status|list|approve|deny|set-require-uv|delete|reset>")
+        print(USAGE, file=sys.stderr)
         return 1
+
     cmd = sys.argv[1]
-    if cmd == "status":
-        print(json.dumps(send({"op": "status"}), indent=2))
-    elif cmd == "list":
-        print(json.dumps(send({"op": "list"}), indent=2))
-    elif cmd == "approve":
-        acct = sys.argv[2] if len(sys.argv) > 2 else ""
-        print(json.dumps(send({"op": "approve_pending", "accountId": acct})))
-    elif cmd == "deny":
-        print(json.dumps(send({"op": "deny_pending"})))
-    elif cmd == "set-require-uv":
-        val = (sys.argv[2] if len(sys.argv) > 2 else "1") == "1"
-        print(json.dumps(send({"op": "set_require_uv", "value": val})))
-    elif cmd == "delete" and len(sys.argv) > 2:
-        print(json.dumps(send({"op": "delete", "id": sys.argv[2]})))
-    elif cmd == "reset":
-        print(json.dumps(send({"op": "reset"})))
-    else:
-        print(f"Unknown command: {cmd}", file=sys.stderr)
-        return 2
+    try:
+        if cmd == "ping":
+            print(json.dumps(send({"op": "ping"}), indent=2))
+        elif cmd == "status":
+            print(json.dumps(send({"op": "status"}), indent=2))
+        elif cmd == "list":
+            print(json.dumps(send({"op": "list"}), indent=2))
+        elif cmd == "approve":
+            account = sys.argv[2] if len(sys.argv) > 2 else ""
+            print(json.dumps(send({"op": "approve_pending", "accountId": account})))
+        elif cmd == "deny":
+            print(json.dumps(send({"op": "deny_pending"})))
+        elif cmd == "set-require-uv":
+            value = as_bool(sys.argv[2] if len(sys.argv) > 2 else "1")
+            print(json.dumps(send({"op": "set_require_uv", "value": value})))
+        elif cmd == "set-auto-prompt":
+            value = as_bool(sys.argv[2] if len(sys.argv) > 2 else "1")
+            print(json.dumps(send({"op": "set_auto_prompt", "value": value})))
+        elif cmd == "delete" and len(sys.argv) > 2:
+            print(json.dumps(send({"op": "delete", "id": sys.argv[2]})))
+        elif cmd == "reset":
+            print(json.dumps(send({"op": "reset"})))
+        else:
+            print(f"Unknown command: {cmd}", file=sys.stderr)
+            print(USAGE, file=sys.stderr)
+            return 2
+    except (FileNotFoundError, ConnectionRefusedError) as exc:
+        print(f"passkeyd is not running: {exc}", file=sys.stderr)
+        return 3
+    except Exception as exc:  # noqa: BLE001 - surface the real error to the CLI user
+        print(f"passkeyd request failed: {exc}", file=sys.stderr)
+        return 4
     return 0
 
 

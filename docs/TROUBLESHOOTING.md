@@ -136,9 +136,29 @@ package through [Mozilla Add-ons](https://addons.mozilla.org/developers/). See
 
 ## A website rejects the passkey
 
-Expected in this preview. The bridge does not yet generate valid WebAuthn
-attestation/assertion signatures. Use a hardware key or your phone for accounts
-you need. Contributions to the WebAuthn implementation are welcome.
+Check these in order:
+
+1. **Is the service running and reachable?**
+   ```bash
+   linux-passkey-ctl ping
+   ```
+2. **Did the site return a browser-native prompt instead of the Linux Passkey
+   app?** Then the site uses a browser-managed passkey flow (native chooser,
+   autofill, or conditional UI). An extension cannot redirect that flow; it
+   needs a virtual CTAP2 HID authenticator. Use a hardware key or your phone
+   for those sites.
+3. **Does the site call `navigator.credentials` from page JavaScript?** The shim
+   only sees those calls. A site that only renders the browser’s built-in
+   passkey button is not interceptable.
+4. **Did the daemon return `NotAllowedError`?** The approval was denied,
+   cancelled, or timed out. Try again and complete the polkit prompt.
+5. **Did the site require hardware attestation?** Linux Passkey uses `none` or
+   `packed` self-attestation, which some relying parties reject for
+   high-assurance accounts.
+
+Open the browser console and the extension’s service-worker console for
+`linux-passkey` errors. Contributions to CTAP2/WebAuthn conformance are
+welcome.
 
 ## The app does not start
 

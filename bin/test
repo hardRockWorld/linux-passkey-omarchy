@@ -2,6 +2,11 @@
 set -euo pipefail
 
 # Arguments go to ctest, so `bin/test -V` shows every Qt test function as it runs.
+# The Python suite covers passkeyd's CBOR, crypto, vault, and socket protocol.
 root="$(cd "$(dirname "$0")/.." && pwd)"
 "$root/bin/build"
 QT_QPA_PLATFORM=offscreen ctest --test-dir "$root/build" --output-on-failure --no-tests=error "$@"
+
+LINUX_PASSKEY_DISABLE_KEYRING=1 \
+LINUX_PASSKEY_DISABLE_FINGERPRINT=1 \
+    python3 -m unittest discover -s "$root/tests" -p 'test_*.py' -v

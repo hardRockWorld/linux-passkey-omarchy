@@ -4,13 +4,62 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] — 2026-12-14
+
+Real WebAuthn in the browser bridge, plus vault and protocol hardening.
 
 ### Added
 
 - Static landing page under `site/`, deployed at
   <https://passkey-omarchy.netlify.app/>, with a Netlify configuration that
   adds security headers and needs no build step.
+- `passkeyd` now generates ES256 (ECDSA P-256) and EdDSA (Ed25519) credential
+  key pairs and stores them encrypted in the vault.
+- Standards-shaped WebAuthn create/get responses: CBOR attestation objects,
+  COSE public keys, `clientDataJSON`, authenticator data, AAGUID, signature
+  counters, and assertion signatures over
+  `authenticatorData || SHA256(clientDataJSON)`.
+- `none` and `packed` self-attestation.
+- Discoverable credentials, `excludeCredentials`, `allowCredentials`,
+  `userVerification`, `residentKey`, `attestation`, `timeout`, and
+  `userHandle` handling.
+- PRF / `hmac-secret` output and `credProtect` extension reporting.
+- Newline-delimited socket protocol with partial-read handling and a `ping`
+  operation.
+- Python test suite for CBOR, ES256/EdDSA signatures, authenticator data,
+  vault recovery, and socket framing.
+- `LINUX_PASSKEY_DISABLE_KEYRING` and `LINUX_PASSKEY_DISABLE_FINGERPRINT`
+  environment switches for headless and test environments.
+
+### Changed
+
+- The extension injects `injected.js` into the page’s MAIN world at
+  `document_start`, in all frames, and returns real `PublicKeyCredential` /
+  `AuthenticatorAttestationResponse` / `AuthenticatorAssertionResponse` objects
+  with ArrayBuffers, prototypes, `getClientExtensionResults()`, and `toJSON()`.
+- The shim forwards full WebAuthn options, honours `AbortSignal`, supports
+  request cancellation, and times out instead of hanging.
+- Conditional-mediation and cross-platform requests are passed through to the
+  browser so native conditional UI keeps working.
+- App-created records now go through the daemon and are stored in the encrypted
+  vault; offline records are marked inspection-only (`browserUsable: false`).
+- Unreadable vaults are quarantined as `vault.enc.unreadable-<timestamp>` with a
+  fresh vault instead of crash-looping the service.
+- `master.key` is always written as a fallback, and every available key is tried
+  before a vault is declared unreadable.
+- The Qt backend and CLI now use the newline-delimited socket protocol and wait
+  for complete responses.
+
+### Known limitations
+
+- The extension only intercepts page-level `navigator.credentials` calls. The
+  browser’s native passkey chooser, autofill, and conditional UI cannot be
+  provided by an extension; that needs a virtual CTAP2 HID authenticator or
+  browser integration.
+- No TPM or hardware-backed key storage.
+- Firefox requires a temporary add-on or Mozilla signing.
+- WebAuthn CTAP credential management, PIN protocols, and a full CTAP2 HID
+  transport are not implemented.
 
 ## [0.1.0] — 2026-12-13
 
@@ -46,3 +95,4 @@ First public developer preview.
   implemented.
 
 [0.1.0]: https://github.com/hardRockWorld/linux-passkey-omarchy/releases/tag/v0.1.0
+[0.2.0]: https://github.com/hardRockWorld/linux-passkey-omarchy/releases/tag/v0.2.0

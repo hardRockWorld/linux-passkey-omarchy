@@ -140,20 +140,25 @@ manage its settings; it shows “passkeyd stopped”.
 
 ```json
 {
-  "v": 1,
+  "v": 2,
   "alg": "AES-256-GCM",
   "nonce": "<base64url>",
   "ct": "<base64url>"
 }
 ```
 
-The plaintext is a JSON object with `requireVerificationAlways`, `credentials`,
-and `recent`. `credentials` entries contain the credential ID, RP ID, RP name,
-username, display name, algorithm, discoverability, `credProtect` level,
-`hmacSecret`, timestamps, and a `secretSeed`.
+The plaintext is a JSON object with `requireVerificationAlways`, `autoPrompt`,
+`credentials`, and `recent`. `credentials` entries contain the credential ID,
+RP ID, RP name, username, display name, algorithm, discoverability,
+`credProtect` level, `hmacSecret`, timestamps, user handle, signature counter,
+COSE public key, and the encrypted-at-rest PEM private key (`privateKeyPem`).
+Records created in the manager while the service is stopped are marked
+`source: "app"` and `browserUsable: false`.
 
-`secretSeed` is currently random data, not a usable private key. This is the
-main reason the browser bridge cannot produce valid WebAuthn assertions yet.
+On startup `passkeyd` tries every available key: the environment override, the
+keyring entry, and `master.key`. If none decrypts an existing vault, the file is
+renamed to `vault.enc.unreadable-<timestamp>` and a fresh vault is created, so a
+lost key does not crash-loop the service.
 
 ## Native messaging protocol
 
@@ -166,18 +171,36 @@ The host implements the standard Chromium/Firefox format:
 The body is the same JSON command the Unix socket accepts. The host is a thin
 stdio-to-Unix-socket adapter; all policy and storage live in `passkeyd`.
 
-## What is missing for a complete authenticator
+## WebAuthn implementation
 
-A standards-compliant implementation needs:
+`passkeyd` now implements the authenticator side of WebAuthn create/get:
 
-1. Real asymmetric key generation and storage (ES256 / EdDSA).
-2. CBOR-encoded attestation objects and authenticator data.
-3. `clientDataJSON` construction and hashing.
-4. Assertion signatures over `authenticatorData || SHA-256(clientDataJSON)`.
-5. Signature counters, AAGUID, user handles, and credential public keys.
-6. A `PublicKeyCredential`-shaped return value in `injected.js`.
-7. CTAP 2.1 features: `credProtect`, `hmac-secret`/PRF, and credential
-   management.
+1. ES256 (ECDSA P-256) and EdDSA (Ed25519) key generation and PEM storage.
+2. CBOR encoding for COSE public keys, attestation objects, and extension
+   outputs.
+3. `clientDataJSON` construction with type, challenge, origin, and
+   `crossOrigin`.
+4. Authenticator data with RP ID hash, flags, sign counter, AAGUID, credential
+   ID, and credential public key.
+5. `none` and `packed` self-attestation.
+6. Assertion signatures over
+   `authenticatorData || SHA-256(clientDataJSON)`.
+7. Signature counters, discoverable credentials, user handles, `excludeCredentials`,
+   `allowCredentials`, `userVerification`, `residentKey`, and `timeout`.
+8. `credProtect` reporting and `hmac-secret`/PRF output.
 
-The current code is structured so those pieces can be added to `passkeyd` and
-the injection script without changing the manager, widget, or installer.
+`injected.js` rebuilds `PublicKeyCredential`,
+`AuthenticatorAttestationResponse`, and `AuthenticatorAssertionResponse` with
+ArrayBuffers, prototypes, `getClientExtensionResults()`, and `toJSON()`.
+
+## What is still missing
+
+- A CTAP2 HID transport (Linux `uhid`) so browsers can use Linux Passkey as a
+  native platform authenticator, including their own chooser, autofill, and
+  conditional UI.
+- CTAP2 PIN protocols and credential management.
+- Hardware-backed key storage (TPM, secure element).
+- Attestation chains beyond self-attestation.
+
+The current code is structured so these pieces can be added without changing
+the manager, widget, or installer.

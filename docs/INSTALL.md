@@ -35,8 +35,8 @@ Download `linux-passkey-omarchy-<version>.tar.gz` from
 [Releases](https://github.com/hardRockWorld/linux-passkey-omarchy/releases).
 
 ```bash
-tar -xzf linux-passkey-omarchy-0.1.0.tar.gz
-cd linux-passkey-omarchy-0.1.0
+tar -xzf linux-passkey-omarchy-0.2.0.tar.gz
+cd linux-passkey-omarchy-0.2.0
 bash packages/install-omarchy.sh
 ```
 
@@ -178,8 +178,9 @@ passkeys
 - `V` toggles the “require verification every time” policy.
 - The New Passkey form creates a local inspection entry. It is not a
   browser-usable credential in this preview.
-- Browser credential creation and sign-in go through the extension and service
-  and are experimental.
+- Browser credential creation and sign-in go through the extension and service.
+  Page-level `navigator.credentials` WebAuthn works; the browser’s own passkey
+  chooser, autofill, and conditional UI cannot be redirected to Linux Passkey.
 
 ## Updating
 

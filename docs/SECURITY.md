@@ -53,16 +53,23 @@ allow reasonable time before public disclosure.
 
 ## Known limitations
 
-**This is a developer preview.** The most important limitation is that the
-browser bridge is not a complete WebAuthn authenticator:
+**This is a developer preview.** The daemon now produces real WebAuthn create
+and get responses for page-level calls, but the browser integration is still
+limited:
 
-- Credential records store a random `secretSeed`, not a real private key.
-- `passkeyd` does not create attestation objects or assertion signatures.
-- `injected.js` returns a simplified response, not a standards-compliant
-  `PublicKeyCredential`.
-- `credProtect`, `hmac-secret`/PRF, signature counters, AAGUID, and credential
-  public keys are recorded or advertised but not fully implemented.
-- Many relying parties will reject the response.
+- The extension patches page JavaScript. It cannot register a native platform
+  authenticator, so Chrome’s and Firefox’s own passkey chooser, autofill, and
+  native conditional UI do not call `passkeyd`.
+- Sites that only expose a browser-managed passkey button and never call
+  `navigator.credentials` from page code keep using the browser’s native
+  prompt.
+- WebAuthn responses are ES256/EdDSA with `none` or `packed` self-attestation.
+  A relying party that requires a hardware-backed attestation chain may still
+  reject them.
+- CTAP2 PIN protocols, credential management, and a CTAP2 HID transport are not
+  implemented.
+- Native conditional mediation and `cross-platform` requests are deliberately
+  passed through to the browser.
 
 Additional caveats:
 
@@ -72,8 +79,9 @@ Additional caveats:
   Encryption protects data at rest, not a compromised session.
 - The fallback master key file is only as safe as your home directory
   permissions.
-- The manager’s **New Passkey** action creates a local inspection record, not a
-  browser-usable credential.
+- A record created in the manager while the service is stopped is an
+  inspection-only placeholder (`browserUsable: false`). With the service
+  running, the manager writes a real encrypted record through `passkeyd`.
 - Firefox requires a temporary add-on or a Mozilla-signed build. An unsigned
   `.xpi` is not installable in release Firefox.
 - The Chromium extension is loaded unpacked or must be published to the Chrome

@@ -201,13 +201,29 @@ bool Backend::sendDaemonCommand(const QVariantMap &request, QVariantMap *respons
     if (!sock.waitForConnected(250))
         return false;
 
-    const QByteArray bytes = QJsonDocument(QJsonObject::fromVariantMap(request)).toJson(QJsonDocument::Compact);
-    if (sock.write(bytes) != bytes.size() || !sock.waitForBytesWritten(250))
-        return false;
-    if (!sock.waitForReadyRead(400))
+    QByteArray bytes = QJsonDocument(QJsonObject::fromVariantMap(request)).toJson(QJsonDocument::Compact);
+    bytes.append('\n');
+    if (sock.write(bytes) != bytes.size() || !sock.waitForBytesWritten(1000))
         return false;
 
-    const QJsonDocument doc = QJsonDocument::fromJson(sock.readAll());
+    // passkeyd answers with one newline-terminated JSON object. Some commands
+    // (reset, approve) can wait on a fingerprint/polkit prompt, so allow time.
+    constexpr int maxResponseBytes = 4 * 1024 * 1024;
+    constexpr int responseTimeoutMs = 120000;
+    QByteArray data;
+    while (!data.contains('\n') && data.size() < maxResponseBytes) {
+        if (!sock.waitForReadyRead(responseTimeoutMs))
+            break;
+        data.append(sock.readAll());
+        if (sock.state() != QLocalSocket::ConnectedState && data.isEmpty())
+            break;
+    }
+
+    const int newline = data.indexOf('\n');
+    if (newline >= 0)
+        data.truncate(newline);
+
+    const QJsonDocument doc = QJsonDocument::fromJson(data);
     if (!doc.isObject())
         return false;
     if (response)
@@ -303,6 +319,29 @@ bool Backend::createPasskey(const QString &rpId, const QString &username, const 
     }
 
     const QString cleanAlg = (alg == QStringLiteral("EdDSA")) ? QStringLiteral("EdDSA") : QStringLiteral("ES256");
+
+    if (m_serviceRunning) {
+        QVariantMap response;
+        const bool ok = sendDaemonCommand(
+            {
+                {QStringLiteral("op"), QStringLiteral("create_local_record")},
+                {QStringLiteral("rpId"), cleanRp},
+                {QStringLiteral("username"), cleanUser},
+                {QStringLiteral("alg"), cleanAlg},
+                {QStringLiteral("discoverable"), discoverable},
+            },
+            &response);
+        if (!ok || !response.value(QStringLiteral("ok")).toBool()) {
+            setErrorKey(QStringLiteral("save_failed"));
+            return false;
+        }
+        m_selectedId = response.value(QStringLiteral("id")).toString();
+        clearError();
+        refreshFromDaemonState();
+        rebuildFiltered();
+        return true;
+    }
+
     const QString now = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 
     QVariantMap record;
@@ -317,6 +356,8 @@ bool Backend::createPasskey(const QString &rpId, const QString &username, const 
     record.insert(QStringLiteral("hmacSecret"), true);
     record.insert(QStringLiteral("createdAt"), now);
     record.insert(QStringLiteral("lastUsedAt"), now);
+    record.insert(QStringLiteral("source"), QStringLiteral("app"));
+    record.insert(QStringLiteral("browserUsable"), false);
 
     m_all.prepend(record);
     if (!saveLocalVault())

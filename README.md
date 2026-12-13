@@ -22,16 +22,21 @@ download page, screenshots, install steps, and the current status.
 
 > [!WARNING]
 > **Developer preview — not a production authenticator.**
-> The desktop manager, installer, daemon, polkit approval flow, encrypted vault,
-> and Omarchy bar widget are implemented and covered by tests. The browser
-> extension is a proof of concept: it forwards WebAuthn requests to the local
-> service and returns a simplified response, but it does **not yet** implement
-> standards-compliant attestation/assertion signatures. Many relying parties
-> will reject it.
+> As of 0.2.0 the daemon produces real ES256/EdDSA WebAuthn attestations and
+> assertion signatures, and the extension returns standards-shaped
+> `PublicKeyCredential` objects for page-level `navigator.credentials` calls.
+> The approvals, encrypted vault, and Omarchy bar widget are implemented and
+> covered by tests.
+>
+> **Browser-native passkey UI is still out of reach.** Chrome and Firefox do
+> not let an extension register a platform authenticator, so their own passkey
+> chooser, autofill, and conditional UI will not call Linux Passkey. Those
+> flows require a virtual CTAP2 HID authenticator or browser integration.
 >
 > **Do not use Linux Passkey for accounts you depend on.** For production
 > passkeys today, use a hardware security key or your phone. Contributions
-> toward a complete CTAP 2.1 / WebAuthn authenticator are welcome — see
+> toward a virtual CTAP2 authenticator are welcome — see
+> [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md) and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Why this exists
@@ -62,8 +67,8 @@ traffic from the service.
 | `passkeyd` service, encrypted vault, polkit approval | Working and tested |
 | Omarchy bar widget | Working; installed automatically when Omarchy is detected |
 | Installer, uninstaller, release packaging | Working |
-| Browser extension bridge | Prototype; approval flow works, WebAuthn crypto is incomplete |
-| CTAP 2.1 / WebAuthn attestation and assertion | Not implemented yet |
+| Browser extension bridge | Page-level `navigator.credentials` WebAuthn works (ES256/EdDSA); native browser passkey UI does not |
+| CTAP 2.1 / WebAuthn attestation and assertion | WebAuthn create/get implemented; no CTAP2 HID transport or PIN |
 | TPM / hardware-backed keys | Not implemented; keys are software-protected |
 
 ## Requirements
@@ -103,8 +108,8 @@ Download the latest source bundle from
 then:
 
 ```bash
-tar -xzf linux-passkey-omarchy-0.1.0.tar.gz
-cd linux-passkey-omarchy-0.1.0
+tar -xzf linux-passkey-omarchy-0.2.0.tar.gz
+cd linux-passkey-omarchy-0.2.0
 
 sudo pacman -S --needed \
   base-devel cmake qt6-base qt6-declarative qt6-svg \
@@ -214,8 +219,8 @@ passkeys
 
 The **New Passkey** form creates a local inspection entry for the manager. It is
 useful for exploring the UI, but it is not a browser-usable credential. Real
-credential creation is performed by the browser bridge and is still
-experimental.
+credential creation happens when a website calls `navigator.credentials` and the
+browser extension routes it to `passkeyd`.
 
 ### CLI
 
@@ -246,7 +251,9 @@ linux-passkey-ctl reset
 - The service makes no network connections.
 
 This is a software authenticator. Keys are not stored in a TPM or secure
-enclave, and the browser bridge is not yet standards-compliant. See
+enclave. Page-level WebAuthn works through the extension, but browsers do not
+let an extension replace their native platform authenticator, so native passkey
+UI and autofill are not covered. See
 [docs/SECURITY.md](docs/SECURITY.md) for the full threat model and limitations.
 
 ## Uninstall

@@ -12,8 +12,11 @@ volunteer project, so allow reasonable time before disclosure.
 ## Scope and status
 
 Linux Passkey is a **developer preview** and is not a production authenticator.
-The browser bridge does not yet implement complete WebAuthn attestation and
-assertion signatures. Read [docs/SECURITY.md](docs/SECURITY.md) for the threat
-model, protections, and known limitations before relying on it.
+The browser bridge now produces real ES256/EdDSA WebAuthn create/get responses
+for page-level `navigator.credentials` calls, but browser extensions cannot
+replace the browser’s native platform authenticator, so native passkey UI,
+autofill, and conditional UI are not covered. Read
+[docs/SECURITY.md](docs/SECURITY.md) for the threat model, protections, and
+known limitations before relying on it.
 
 For production passkeys today, use a hardware security key or a phone passkey.

@@ -1,16 +1,20 @@
 # Browser Extension
 
 The extension is the bridge between a web page’s WebAuthn calls and the local
-`passkeyd` service. It is a **developer preview**: the round-trip and approval
-UI work, but the WebAuthn response is not yet standards-compliant.
+`passkeyd` service. As of 0.2.0 it returns real, standards-shaped WebAuthn
+objects: ES256/EdDSA attestations, assertion signatures, discoverable
+credentials, user handles, and PRF output.
+
+It is still a page-level shim. It does not become the browser’s native platform
+authenticator; see [What the extension cannot do](#what-the-extension-cannot-do).
 
 ## Files
 
 ```text
 packages/browser-extension/
 ├── background.js          # native messaging call
-├── content.js             # page <-> extension relay
-├── injected.js            # navigator.credentials patch
+├── content.js             # page <-> extension relay, MAIN-world fallback injection
+├── injected.js            # navigator.credentials patch + PublicKeyCredential builders
 ├── manifest.json          # Chromium MV3 manifest (pinned key)
 └── manifest.firefox.json  # Firefox MV3 manifest (fixed add-on ID)
 ```
@@ -28,8 +32,10 @@ The browser starts `~/.local/bin/linux-passkey-native-host`, which execs
 `~/.local/share/linux-passkey/native_host.py`. The host:
 
 - Reads a 4-byte little-endian length and a UTF-8 JSON body from stdin.
-- Sends the JSON to `passkeyd` over the Unix socket.
-- Writes the JSON response back with the same framing.
+- Sends the JSON, newline-terminated, to `passkeyd` over the Unix socket.
+- Reads one newline-terminated JSON reply and writes it back with native
+  messaging framing.
+- Handles partial reads, large replies (up to 4 MiB), and connection failures.
 
 The manifests restrict access:
 
@@ -43,6 +49,12 @@ Chromium derives an unpacked extension’s ID from the public `key` in
 stable even when the extension is loaded from a different directory. The
 release packaging script removes the key before creating the Chrome Web Store
 zip, because the store assigns its own ID.
+
+For local unpacked use, load the directory the installer wrote
+(`~/.local/share/linux-passkey/extensions/chromium`), not a Chrome zip from the
+release page. The installed directory keeps the pinned key, so its ID matches
+the native messaging host manifest. A zip with the key removed gets a different
+ID and cannot reach the native host.
 
 ## Why Firefox needs signing
 
@@ -75,31 +87,8 @@ choose self-distribution or public listing. The manifest declares:
 3. Choose **Load unpacked**.
 4. Select `~/.local/share/linux-passkey/extensions/chromium`.
 
-After changing extension files, click **Reload** on the extension card.
-
-## Packaging for stores
-
-The release script creates:
-
-```text
-dist/release/linux-passkey-chrome-<version>.zip
-dist/release/linux-passkey-firefox-<version>.zip
-```
-
-Both zips contain `manifest.json`, `background.js`, `content.js`, and
-`injected.js` at the root. The Chrome zip has the `key` field removed.
-
-Build them with:
-
-```bash
-./scripts/package-release.sh
-```
-
-or:
-
-```bash
-make dist
-```
+After changing extension files, click **Reload** on the extension card, then
+reload the site.
 
 ## How the bridge works
 
@@ -108,8 +97,8 @@ page JS
   navigator.credentials.create/get
         │
         ▼
-injected.js  (page context)
-  window.postMessage
+injected.js  (MAIN world, document_start)
+  window.postMessage  +  PublicKeyCredential construction
         │
         ▼
 content.js   (isolated world)
@@ -121,52 +110,99 @@ background.js
         │
         ▼
 linux-passkey-native-host
-  stdio <-> Unix socket
+  stdio <-> Unix socket (newline-delimited JSON)
         │
         ▼
 passkeyd
-  vault + polkit approval
+  WebAuthn crypto + encrypted vault + polkit approval
 ```
 
-If the service is unavailable, the injection returns a `fallback` response and
-the page calls the original browser API, so the normal browser dialog can still
-appear.
+Both scripts are declared in the manifest at `document_start` for all frames.
+`content.js` still injects `injected.js` dynamically when a browser ignores the
+`world: "MAIN"` content-script key. A shared DOM attribute prevents double
+injection across worlds.
 
-## Current WebAuthn gap
+## What the shim sends and returns
 
-For a real authenticator, the extension must return a `PublicKeyCredential`
-with:
+For `navigator.credentials.create`, the shim sends:
 
-- `rawId` and `id`
-- `response.clientDataJSON`
-- `response.attestationObject` (create)
-- `response.authenticatorData` and `response.signature` (get)
-- `response.userHandle`
-- `getClientExtensionResults()`
-- `authenticatorAttachment: "platform"`
+- `origin`, `rpId`, `rpName`, `challenge`
+- `userId`, `username`, `displayName`
+- accepted COSE algorithms (`-7` ES256, `-8` EdDSA)
+- `discoverable`, `residentKey`, `userVerification`, `attestation`, `timeout`
+- `excludeCredentialIds`
+- extension inputs (including PRF / `hmacCreateSecret`, `credProtect`)
 
-The current `injected.js` returns a simplified object and `passkeyd` does not
-produce attestation or assertion signatures. This is the main open work item.
-See [ARCHITECTURE.md](ARCHITECTURE.md) and [SECURITY.md](SECURITY.md).
+`passkeyd` returns a base64url `credentialId`, `clientDataJSON`,
+`attestationObject`, `authenticatorData`, COSE `publicKey`, and extension
+results. The shim rebuilds:
+
+- `PublicKeyCredential` with `id`, `rawId`, `type`, `response`, and
+  `authenticatorAttachment: "platform"`
+- `AuthenticatorAttestationResponse` with `clientDataJSON`,
+  `attestationObject`, `getTransports()`, `getPublicKey()`,
+  `getPublicKeyAlgorithm()`, and `getAuthenticatorData()`
+- `getClientExtensionResults()` and `toJSON()`
+
+For `navigator.credentials.get`, the shim sends the challenge, `rpId`,
+`allowCredentialIds`, `userVerification`, `timeout`, and extensions. It rebuilds
+an `AuthenticatorAssertionResponse` with `clientDataJSON`, `authenticatorData`,
+`signature`, and `userHandle`.
+
+## Fallback behaviour
+
+The shim deliberately calls the original browser API when:
+
+- the request has no `publicKey` options;
+- `authenticatorAttachment` is `"cross-platform"`;
+- `mediation` is `"conditional"` (so native conditional UI can still handle it);
+- the daemon is unreachable or reports `fallback: true`;
+- the page aborts the request with an `AbortSignal`.
+
+If the daemon responds with `ok: false` and no fallback, the shim throws a
+`DOMException` with the daemon’s error name (`NotAllowedError`,
+`InvalidStateError`, `SecurityError`, and so on).
+
+## What the extension cannot do
+
+A browser does not expose an extension API that replaces its platform
+authenticator. That means this extension **cannot**:
+
+- add Linux Passkey to Chrome’s or Firefox’s own passkey chooser;
+- satisfy the browser’s native conditional-UI / autofill passkey flow;
+- make the browser’s “use a passkey” button call `passkeyd`;
+- appear as a system-level authenticator to non-browser apps.
+
+Those flows need a virtual CTAP2 HID authenticator (Linux `uhid`) or browser
+integration. The page-level shim covers sites that call
+`navigator.credentials` in their own JavaScript, which includes most WebAuthn
+implementations. Sites that only expose a browser-managed passkey button and
+never call `navigator.credentials` from page code will keep using the browser’s
+native prompt.
 
 ## Permissions and privacy
 
 - `nativeMessaging` is the only extension permission.
-- The content script matches `https://*/*` and `http://localhost/*` so it can
-  intercept passkey calls on real sites.
-- The extension sends only the WebAuthn request fields to the local native host.
+- Content scripts match `https://*/*`, `http://localhost/*`,
+  `http://127.0.0.1/*`, and `https://localhost/*`, in all frames.
+- The extension sends only WebAuthn request fields to the local native host.
 - It does not send browsing history, page content, or analytics anywhere.
 - The service itself makes no network connections.
 
 ## Debugging
 
 - **Chromium**: `chrome://extensions` → extension card → **service worker** →
-  Console. Also check the page console for `linux-passkey` messages.
+  Console. Check the page console for bridge errors.
 - **Firefox**: `about:debugging#/runtime/this-firefox` → **Inspect**.
-- **Native host**: run it manually and feed it a length-prefixed JSON message,
-  or check `journalctl --user -u passkeyd.service`.
-- **Service**: `linux-passkey-ctl status` and
-  `cat "${XDG_RUNTIME_DIR:-/tmp}/linux-passkey/state.json"`.
+- **Daemon reachability**: `linux-passkey-ctl ping` and
+  `linux-passkey-ctl status`.
+- **Native host**: exercise it directly with a length-prefixed JSON message, or
+  check `journalctl --user -u passkeyd.service`.
+- **State**: `cat "${XDG_RUNTIME_DIR:-/tmp}/linux-passkey/state.json"`.
+
+If a site still shows its own passkey dialog, the site is using a
+browser-managed flow that the shim cannot intercept, or the request was
+conditional/cross-platform and intentionally passed through.
 
 ## Uninstalling
 

@@ -69,17 +69,20 @@ repeated code.
 
 ## What to work on
 
-The most useful contribution is a correct WebAuthn/CTAP 2.1 implementation:
+The core WebAuthn create/get path now exists (ES256/EdDSA keys, CBOR
+attestation, assertion signatures). The highest-value contribution is a CTAP2
+HID transport so browsers can use Linux Passkey as a native platform
+authenticator:
 
-1. Generate real ES256/EdDSA key pairs in `passkeyd`.
-2. Store the public key, user handle, AAGUID, and signature counter.
-3. Build `authenticatorData` and CBOR attestation objects.
-4. Sign assertions over `authenticatorData || SHA-256(clientDataJSON)`.
-5. Return a `PublicKeyCredential`-shaped object from `injected.js`.
-6. Add test vectors and browser-based tests.
+1. Implement a virtual CTAP2 HID device over Linux `uhid`.
+2. Handle `authenticatorMakeCredential` and `authenticatorGetAssertion` over
+   CTAP2, including PIN protocols and credential management.
+3. Add browser-based tests for the native chooser and conditional UI.
+4. Add test vectors for the existing WebAuthn create/get path.
 
 Other useful work:
 
+- Hardware-backed key storage (TPM or secure element).
 - Better polkit integration and fingerprint fallbacks.
 - Packaging for other distributions.
 - Translations.
