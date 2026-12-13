@@ -12,6 +12,7 @@ __pycache__/
 /packaging/arch/pkg/
 /packaging/arch/*.pkg.tar.*
 /packaging/arch/*.src.tar.*
+/packaging/arch/*.tar.gz
 
 # Editor and OS noise
 .DS_Store
