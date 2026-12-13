@@ -316,6 +316,7 @@ MIT. See [LICENSE](LICENSE).
 
 The Qt Quick application follows the structure of the Omarchy app templates
 (Omacut, Monologue, and friends) by David Heinemeier Hansson, also MIT licensed.
+See [NOTICE](NOTICE).
 Omarchy, Qt, Quickshell, and the browser vendors are independent projects and
 are not affiliated with this repository.
 
