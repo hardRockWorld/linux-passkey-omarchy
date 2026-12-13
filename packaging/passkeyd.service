@@ -1,0 +1,13 @@
+[Unit]
+Description=Linux Passkey Authenticator Service (passkeyd)
+Documentation=https://github.com/hardRockWorld/linux-passkey-omarchy
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/passkeyd
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

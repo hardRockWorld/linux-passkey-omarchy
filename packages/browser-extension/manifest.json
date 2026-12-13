@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Linux Passkey",
+  "version": "0.1.0",
+  "description": "Bridges browser passkey requests to the Linux Passkey service (passkeyd) for Windows Hello-style authentication on Linux and Omarchy.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoNgjUojy0iyXDRy5qAgd3coV/8SbEEUQoRdY4PdVVjh+2wVh5aeBb59aD9ygVhIQTPRZTfa1/uRQRn9g5fAt9mcOyBpMhDBZEB1syrdKPuYX4nDf89JK7Q5IapkTuFFCFkqJv/B2C/rd+0vjAb2dnsddFZ8A5ecRaFO2XmL23QJMdS96I6CTxrXdOwMJL3/aQoYUJVvzZiuT5tnVTT8cvuQteV5Ajk/0hvtueb8n2DyUIRmGmsy9a+uuE4t2J7MiSthdyb/jAbZRWHqLbIdQ6pLXHU9jdfQt7ZunjbXOAe4ob0PUremmNWOc/1pWpdDOlYx7RnnJxtVJqOakFGuB2QIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://localhost/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["injected.js"],
+      "matches": ["https://*/*", "http://localhost/*"]
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+post_install() {
+  cat <<'EOF'
+
+Linux Passkey is installed. To finish the per-user setup, run:
+
+  linux-passkey-setup
+
+That registers the browser native-messaging host, copies the extension files,
+installs the Omarchy bar widget when Omarchy is present, and enables the
+passkeyd user service.
+
+Then load the extension once:
+  Chromium-family: chrome://extensions -> Developer mode -> Load unpacked
+                   -> ~/.local/share/linux-passkey/extensions/chromium
+  Firefox-family:  about:debugging#/runtime/this-firefox -> Load Temporary Add-on
+                   -> ~/.local/share/linux-passkey/extensions/firefox/manifest.json
+
+This release is a developer preview. Read the warning in:
+  /usr/share/doc/linux-passkey-omarchy/README.md
+
+EOF
+}
+
+post_upgrade() {
+  post_install
+}
+
+pre_remove() {
+  cat <<'EOF'
+
+Your encrypted passkey vault in ~/.local/share/linux-passkey was kept.
+Delete it manually if you want to remove stored passkeys and the master key.
+
+EOF
+}

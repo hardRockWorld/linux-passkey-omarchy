@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""CLI control bridge used by Omarchy Shell widget and desktop shortcuts."""
+
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+SOCKET_PATH = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "linux-passkey" / "passkeyd.sock"
+
+
+def send(payload: dict) -> dict:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(str(SOCKET_PATH))
+        sock.sendall(json.dumps(payload).encode("utf-8"))
+        raw = sock.recv(65536)
+        return json.loads(raw.decode("utf-8"))
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("Usage: linux-passkey-ctl <status|list|approve|deny|set-require-uv|delete|reset>")
+        return 1
+    cmd = sys.argv[1]
+    if cmd == "status":
+        print(json.dumps(send({"op": "status"}), indent=2))
+    elif cmd == "list":
+        print(json.dumps(send({"op": "list"}), indent=2))
+    elif cmd == "approve":
+        acct = sys.argv[2] if len(sys.argv) > 2 else ""
+        print(json.dumps(send({"op": "approve_pending", "accountId": acct})))
+    elif cmd == "deny":
+        print(json.dumps(send({"op": "deny_pending"})))
+    elif cmd == "set-require-uv":
+        val = (sys.argv[2] if len(sys.argv) > 2 else "1") == "1"
+        print(json.dumps(send({"op": "set_require_uv", "value": val})))
+    elif cmd == "delete" and len(sys.argv) > 2:
+        print(json.dumps(send({"op": "delete", "id": sys.argv[2]})))
+    elif cmd == "reset":
+        print(json.dumps(send({"op": "reset"})))
+    else:
+        print(f"Unknown command: {cmd}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

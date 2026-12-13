@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "local.passkey",
+  "name": "Linux Passkey",
+  "version": "0.1.0",
+  "author": "Linux Passkey",
+  "license": "MIT",
+  "description": "Omarchy Shell passkey indicator, quick approval popup, and account chooser integrating with passkeyd and omarchy.polkit.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Passkeys",
+    "description": "Shows Linux Passkey service status, pending browser approvals, and quick security toggles.",
+    "category": "Security",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "requireVerificationAlways": true
+    },
+    "schema": [
+      {
+        "key": "requireVerificationAlways",
+        "type": "boolean",
+        "label": "Require system login on every sign-in",
+        "defaultValue": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Linux Passkey — per-user integration for a source install or Arch package.
+#
+# This script does not need root. It registers the native messaging host for
+# installed browsers, copies the browser extension, installs the Omarchy bar
+# widget, and enables the passkeyd user service.
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BINDIR="${LINUX_PASSKEY_BINDIR:-$SELF_DIR}"
+PREFIX="$(cd "$BINDIR/.." && pwd)"
+SHARE="${LINUX_PASSKEY_SHARE_DIR:-$PREFIX/share/linux-passkey}"
+
+EXT_SRC="$SHARE/browser-extension"
+PLUGIN_SRC="$SHARE/omarchy-shell-plugin/local.passkey"
+NATIVE_HOST="$BINDIR/linux-passkey-native-host"
+
+CHROMIUM_EXT_ID="jdfojcmjpjgijldjgejfdjopdlmodcod"
+FIREFOX_EXT_ID="passkey@linuxpasskey.local"
+
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+note() { printf '  %s\n' "$*"; }
+
+[ -x "$NATIVE_HOST" ] || die "native messaging host not found at $NATIVE_HOST"
+[ -d "$EXT_SRC" ] || die "browser extension files not found at $EXT_SRC"
+[ -f "$BINDIR/passkeyd" ] || die "passkeyd not found at $BINDIR/passkeyd"
+[ -f "$BINDIR/linux-passkey-ctl" ] || die "linux-passkey-ctl not found at $BINDIR/linux-passkey-ctl"
+
+echo "Installing browser extension files..."
+EXT_BASE="$HOME/.local/share/linux-passkey/extensions"
+install -d -m 0755 "$EXT_BASE/chromium" "$EXT_BASE/firefox"
+for file in background.js content.js injected.js; do
+  install -m 0644 "$EXT_SRC/$file" "$EXT_BASE/chromium/$file"
+  install -m 0644 "$EXT_SRC/$file" "$EXT_BASE/firefox/$file"
+done
+install -m 0644 "$EXT_SRC/manifest.json" "$EXT_BASE/chromium/manifest.json"
+install -m 0644 "$EXT_SRC/manifest.firefox.json" "$EXT_BASE/firefox/manifest.json"
+note "Chromium-family: $EXT_BASE/chromium"
+note "Firefox-family:  $EXT_BASE/firefox"
+
+echo "Registering the native messaging host..."
+CHROMIUM_DIRS=(
+  "$HOME/.config/google-chrome/NativeMessagingHosts"
+  "$HOME/.config/chromium/NativeMessagingHosts"
+  "$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts"
+  "$HOME/.config/microsoft-edge/NativeMessagingHosts"
+  "$HOME/.config/microsoft-edge-dev/NativeMessagingHosts"
+  "$HOME/.config/vivaldi/NativeMessagingHosts"
+)
+for dir in "${CHROMIUM_DIRS[@]}"; do
+  install -d -m 0755 "$dir"
+  cat > "$dir/org.linuxpasskey.host.json" <<EOF
+{
+  "name": "org.linuxpasskey.host",
+  "description": "Linux Passkey Native Messaging Host",
+  "path": "$NATIVE_HOST",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://$CHROMIUM_EXT_ID/"
+  ]
+}
+EOF
+  note "$dir/org.linuxpasskey.host.json"
+done
+
+FIREFOX_DIRS=(
+  "$HOME/.mozilla/native-messaging-hosts"
+  "$HOME/.librewolf/native-messaging-hosts"
+)
+for dir in "${FIREFOX_DIRS[@]}"; do
+  install -d -m 0755 "$dir"
+  cat > "$dir/org.linuxpasskey.host.json" <<EOF
+{
+  "name": "org.linuxpasskey.host",
+  "description": "Linux Passkey Native Messaging Host",
+  "path": "$NATIVE_HOST",
+  "type": "stdio",
+  "allowed_extensions": [
+    "$FIREFOX_EXT_ID"
+  ]
+}
+EOF
+  note "$dir/org.linuxpasskey.host.json"
+done
+
+echo "Installing the passkeyd user service..."
+if [ "$BINDIR" = "/usr/bin" ] && [ -f /usr/lib/systemd/user/passkeyd.service ]; then
+  note "using /usr/lib/systemd/user/passkeyd.service"
+else
+  UNIT_DIR="$HOME/.config/systemd/user"
+  install -d -m 0755 "$UNIT_DIR"
+  cat > "$UNIT_DIR/passkeyd.service" <<EOF
+[Unit]
+Description=Linux Passkey Authenticator Service (passkeyd)
+After=graphical-session.target
+
+[Service]
+ExecStart=$BINDIR/passkeyd
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+EOF
+  note "$UNIT_DIR/passkeyd.service"
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user daemon-reload || true
+  systemctl --user enable --now passkeyd.service || note "could not start passkeyd; run: systemctl --user start passkeyd"
+else
+  note "systemctl not found; start passkeyd manually with: $BINDIR/passkeyd &"
+fi
+
+if command -v omarchy >/dev/null 2>&1; then
+  echo "Installing the Omarchy bar widget..."
+  PLUGIN_DIR="$HOME/.config/omarchy/plugins/local.passkey"
+  install -d -m 0755 "$PLUGIN_DIR/i18n"
+  install -m 0644 "$PLUGIN_SRC/manifest.json" "$PLUGIN_DIR/manifest.json"
+  install -m 0644 "$PLUGIN_SRC/BarWidget.qml" "$PLUGIN_DIR/BarWidget.qml"
+  install -m 0644 "$PLUGIN_SRC/i18n/en.json" "$PLUGIN_DIR/i18n/en.json"
+  note "$PLUGIN_DIR"
+  omarchy plugin validate "$PLUGIN_DIR" || true
+  omarchy bar put local.passkey --section right || note "add it from the Omarchy bar menu if it did not appear"
+else
+  echo "Omarchy not detected; skipped the bar widget (the desktop app and service still work)."
+fi
+
+echo
+echo "Linux Passkey is ready."
+echo "  Manager:    passkeys"
+echo "  Status:     linux-passkey-ctl status"
+echo "  Chromium:   chrome://extensions -> Developer mode -> Load unpacked -> $EXT_BASE/chromium"
+echo "  Firefox:    about:debugging#/runtime/this-firefox -> Load Temporary Add-on -> $EXT_BASE/firefox/manifest.json"

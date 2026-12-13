@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Passkeys
+Name[da]=Adgangsnøgler
+Comment=Manage Linux Passkeys and platform authenticator settings
+Comment[da]=Administrer Linux-adgangsnøgler og autentificering
+Exec=passkeys
+Icon=passkeys
+Terminal=false
+Categories=System;Security;Utility;
+Keywords=passkey;webauthn;fido2;security;fingerprint;
