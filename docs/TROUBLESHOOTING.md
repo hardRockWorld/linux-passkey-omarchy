@@ -94,46 +94,6 @@ Check the widget state file:
 cat "${XDG_RUNTIME_DIR:-/tmp}/linux-passkey/state.json"
 ```
 
-## Browser extension does not connect
-
-1. Confirm the native messaging manifest exists:
-
-   ```bash
-   cat ~/.config/google-chrome/NativeMessagingHosts/org.linuxpasskey.host.json
-   cat ~/.mozilla/native-messaging-hosts/org.linuxpasskey.host.json
-   ```
-
-2. Confirm the path in the manifest exists and is executable:
-
-   ```bash
-   ls -l ~/.local/bin/linux-passkey-native-host
-   ```
-
-3. Confirm the Chromium extension ID is
-   `jdfojcmjpjgijldjgejfdjopdlmodcod`. Loading the extension from a different
-   directory does not change the ID because the manifest pins a key, but
-   editing the manifest can.
-
-4. Restart the browser after writing the manifests. Chromium reads native
-   messaging manifests at startup.
-
-5. Check the extension’s service worker console for errors:
-   `chrome://extensions` → your extension → **service worker**.
-
-6. Confirm `passkeyd` is running and the socket exists:
-
-   ```bash
-   linux-passkey-ctl status
-   ls -l "${XDG_RUNTIME_DIR:-/tmp}/linux-passkey/passkeyd.sock"
-   ```
-
-## Firefox says the add-on is not verified
-
-Release Firefox will not install an unsigned `.xpi`. Use
-`about:debugging#/runtime/this-firefox` → **Load Temporary Add-on**, or sign the
-package through [Mozilla Add-ons](https://addons.mozilla.org/developers/). See
-[BROWSER-EXTENSION.md](BROWSER-EXTENSION.md).
-
 ## Browser does not detect the fingerprint reader / passkey login fails
 
 Browsers find Linux Passkey natively through the virtual HID device. If the
@@ -155,7 +115,8 @@ Linux Passkey), check in order:
 3. **Chrome asks you to pick a “security key”.** The virtual device is a
    roaming authenticator; Chrome may show its selection dialog first. Choose
    the security-key option, then complete the fingerprint prompt. Requests
-   pinned to `authenticatorAttachment: "platform"` need the extension loaded.
+   pinned to `authenticatorAttachment: "platform"` will not use this
+   (roaming) device.
 4. **Is the service running and reachable?**
    ```bash
    linux-passkey-ctl ping
@@ -166,11 +127,10 @@ Linux Passkey), check in order:
    `packed` self-attestation, which some relying parties reject for
    high-assurance accounts.
 
-For page-level flows the extension shim only sees `navigator.credentials`
-calls made from page JavaScript; conditional-mediation requests pass through
-to the browser (whose conditional UI can then use the HID device).
+Conditional-mediation logins wait for you to pick the account in the
+browser’s UI; picking it triggers the fingerprint prompt.
 
-Open the browser console and the extension’s service-worker console for
+Check the browser console and `journalctl --user -u passkeyd.service` for
 `linux-passkey` errors. Contributions to CTAP2/WebAuthn conformance are
 welcome.
 

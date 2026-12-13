@@ -35,8 +35,8 @@ Download `linux-passkey-omarchy-<version>.tar.gz` from
 [Releases](https://github.com/hardRockWorld/linux-passkey-omarchy/releases).
 
 ```bash
-tar -xzf linux-passkey-omarchy-0.2.1.tar.gz
-cd linux-passkey-omarchy-0.2.1
+tar -xzf linux-passkey-omarchy-0.3.0.tar.gz
+cd linux-passkey-omarchy-0.3.0
 bash packages/install-omarchy.sh
 ```
 
@@ -44,12 +44,12 @@ The installer:
 
 1. Builds the Qt app with CMake.
 2. Installs the app, `.desktop` entry, and icon under `~/.local`.
-3. Installs `passkeyd`, `linux-passkey-ctl`, and the native messaging host.
-4. Copies the browser extension to `~/.local/share/linux-passkey/extensions/`.
-5. Registers native messaging manifests for Chrome, Chromium, Brave, Edge,
-   Vivaldi, Firefox, and LibreWolf.
-6. Installs the `local.passkey` Omarchy bar widget when `omarchy` is available.
-7. Enables the `passkeyd` systemd user service.
+3. Installs `passkeyd`, `linux-passkey-ctl`, and the virtual HID
+   authenticator module.
+4. Installs the `uhid` udev rule and adds your user to the `input` group
+   (one admin prompt; log out/in once afterwards).
+5. Installs the `local.passkey` Omarchy bar widget when `omarchy` is available.
+6. Enables the `passkeyd` systemd user service.
 
 Useful options:
 
@@ -95,7 +95,7 @@ cd linux-passkey-omarchy
 cmake --install build --prefix ~/.local
 ```
 
-Then install the service, CLI, native host, extension, and widget with:
+Then install the service, CLI, and widget with:
 
 ```bash
 bash packages/install-omarchy.sh --skip-build
@@ -132,31 +132,13 @@ systemctl --user enable --now passkeyd.service
 journalctl --user -u passkeyd.service -n 50 --no-pager
 ```
 
-## 4. Load the browser extension
+## 4. Browser passkey prompts (no extension needed)
 
-The installer copies the extension and writes the native messaging manifests,
-but browsers require a manual load for an unsigned developer extension.
-
-### Chromium family
-
-1. Open `chrome://extensions` (or `brave://extensions`, `edge://extensions`,
-   `vivaldi://extensions`).
-2. Enable **Developer mode**.
-3. Click **Load unpacked**.
-4. Select `~/.local/share/linux-passkey/extensions/chromium`.
-
-The extension ID is pinned to
-`jdfojcmjpjgijldjgejfdjopdlmodcod`; this is the ID written into the native
-messaging manifest.
-
-### Firefox family
-
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on**.
-3. Select `~/.local/share/linux-passkey/extensions/firefox/manifest.json`.
-
-Firefox removes temporary add-ons on restart. Permanent installation requires
-Mozilla signing. See [BROWSER-EXTENSION.md](BROWSER-EXTENSION.md).
+Browsers discover Linux Passkey natively through the virtual HID device —
+there is nothing to load in Chrome or Firefox. Just make sure the device is
+active (`linux-passkey-ctl ping` should show `hidActive: true`). If you
+upgraded from 0.2.x, remove the old Linux Passkey extension from your
+browser; it is no longer used. See [BROWSER-EXTENSION.md](BROWSER-EXTENSION.md).
 
 ## 5. Omarchy bar widget
 
@@ -182,11 +164,10 @@ passkeys
 - `V` toggles the “require verification every time” policy.
 - The New Passkey form creates a local inspection entry. It is not a
   browser-usable credential in this preview.
-- Browser credential creation and sign-in go through `passkeyd` two ways:
-  page-level `navigator.credentials` calls via the extension, and the
-  browser’s native passkey prompts via the virtual HID device. Setup installs
-  a udev rule and adds you to the `input` group for the HID device — log out
-  and back in (or reboot) once so browsers pick up the group.
+- Browser credential creation and sign-in go through the virtual HID
+  device in the browser's native prompts. Setup installs a udev rule and
+  adds you to the `input` group for it — log out and back in (or reboot)
+  once so browsers pick up the group.
 
 ## Updating
 
@@ -224,15 +205,14 @@ sudo pacman -Rns linux-passkey-omarchy
 rm -rf ~/.local/share/linux-passkey   # optional
 ```
 
-You may also remove the Omarchy widget and browser extension manually:
+You may also remove the Omarchy widget manually:
 
 ```bash
 rm -rf ~/.config/omarchy/plugins/local.passkey
-rm -rf ~/.local/share/linux-passkey/extensions
 ```
 
 ## Troubleshooting
 
 See [TROUBLESHOOTING.md](TROUBLESHOOTING.md). The most common issues are a
-missing polkit agent, a browser that has not been restarted after the native
-host manifest was written, and Firefox refusing an unsigned add-on.
+missing polkit agent and the virtual HID device not being active yet (udev
+rule / `input` group / a login session started after joining the group).

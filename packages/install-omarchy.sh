@@ -20,9 +20,10 @@ Options:
   --skip-build    Use the existing build/ directory
   -h, --help      Show this help
 
-Run without sudo. The installer puts the app, daemon, CLI, native messaging
-host, browser extension and Omarchy widget in your home directory, then enables
-the passkeyd user service.
+Run without sudo. The installer puts the app, daemon, CLI and Omarchy widget
+in your home directory, then enables the passkeyd user service. Browsers
+discover Linux Passkey natively through its virtual HID device; no browser
+extension is needed.
 EOF
 }
 
@@ -52,7 +53,7 @@ fi
 echo "Installing the desktop app to $PREFIX..."
 cmake --install "$BUILD_DIR" --prefix "$PREFIX"
 
-echo "Installing the daemon, CLI and native messaging host..."
+echo "Installing the daemon and CLI..."
 install -d -m 0755 "$PREFIX/bin" "$PREFIX/share/linux-passkey" "$PREFIX/lib/linux-passkey"
 install -m 0755 "$ROOT_DIR/packages/linux-passkey/passkeyd.py" "$PREFIX/bin/passkeyd"
 # Virtual FIDO2 HID authenticator module (loaded by passkeyd at startup).
@@ -61,23 +62,14 @@ install -m 0644 "$ROOT_DIR/packages/linux-passkey/uhid_authenticator.py" "$PREFI
 install -d -m 0755 "$PREFIX/share/linux-passkey/udev"
 install -m 0644 "$ROOT_DIR/packaging/udev/99-linux-passkey-uhid.rules" \
   "$PREFIX/share/linux-passkey/udev/99-linux-passkey-uhid.rules"
+install -d -m 0755 "$PREFIX/share/linux-passkey/modules-load.d"
+install -m 0644 "$ROOT_DIR/packaging/modules-load.d/linux-passkey.conf" \
+  "$PREFIX/share/linux-passkey/modules-load.d/linux-passkey.conf"
 install -m 0755 "$ROOT_DIR/packages/linux-passkey/linux-passkey-ctl" "$PREFIX/bin/linux-passkey-ctl"
-install -m 0755 "$ROOT_DIR/packages/linux-passkey/native_host.py" "$PREFIX/share/linux-passkey/native_host.py"
 install -m 0755 "$ROOT_DIR/packages/linux-passkey-setup" "$PREFIX/bin/linux-passkey-setup"
 install -m 0755 "$ROOT_DIR/packages/uninstall-omarchy.sh" "$PREFIX/bin/linux-passkey-uninstall"
 
-# Native messaging launches an executable, not a .py file with a shebang in
-# every browser, so keep a small wrapper in bin/ and point the manifests at it.
-cat > "$PREFIX/bin/linux-passkey-native-host" <<EOF
-#!/bin/sh
-exec python3 "$PREFIX/share/linux-passkey/native_host.py" "\$@"
-EOF
-chmod 0755 "$PREFIX/bin/linux-passkey-native-host"
-
 echo "Installing support files..."
-install -d -m 0755 "$PREFIX/share/linux-passkey/browser-extension"
-install -m 0644 "$ROOT_DIR"/packages/browser-extension/* \
-  "$PREFIX/share/linux-passkey/browser-extension/"
 install -d -m 0755 "$PREFIX/share/linux-passkey/omarchy-shell-plugin/local.passkey/i18n"
 install -m 0644 "$ROOT_DIR/packages/omarchy-shell-plugin/local.passkey/manifest.json" \
   "$PREFIX/share/linux-passkey/omarchy-shell-plugin/local.passkey/manifest.json"
@@ -86,6 +78,17 @@ install -m 0644 "$ROOT_DIR/packages/omarchy-shell-plugin/local.passkey/BarWidget
 install -m 0644 "$ROOT_DIR/packages/omarchy-shell-plugin/local.passkey/i18n/en.json" \
   "$PREFIX/share/linux-passkey/omarchy-shell-plugin/local.passkey/i18n/en.json"
 
+# Clean up leftovers from the 0.2.x browser extension (removed in 0.3.0).
+if [ -e "$PREFIX/share/linux-passkey/browser-extension" ] \
+  || [ -e "$HOME/.local/share/linux-passkey/extensions" ] \
+  || [ -e "$PREFIX/bin/linux-passkey-native-host" ]; then
+  echo "Removing legacy browser extension files from 0.2.x..."
+  rm -rf "$PREFIX/share/linux-passkey/browser-extension" \
+    "$HOME/.local/share/linux-passkey/extensions"
+  rm -f "$PREFIX/bin/linux-passkey-native-host" \
+    "$PREFIX/share/linux-passkey/native_host.py"
+fi
+
 echo "Registering per-user integration..."
 LINUX_PASSKEY_BINDIR="$PREFIX/bin" LINUX_PASSKEY_SHARE_DIR="$PREFIX/share/linux-passkey" \
   "$PREFIX/bin/linux-passkey-setup"
@@ -93,17 +96,13 @@ LINUX_PASSKEY_BINDIR="$PREFIX/bin" LINUX_PASSKEY_SHARE_DIR="$PREFIX/share/linux-
 cat <<EOF
 
 Done. The Passkeys app is in $PREFIX/bin/passkeys.
-For browser passkey requests, load the extension once:
-  Chromium-family: chrome://extensions -> Developer mode -> Load unpacked
-                   -> $HOME/.local/share/linux-passkey/extensions/chromium
-  Firefox-family:  about:debugging#/runtime/this-firefox -> Load Temporary Add-on
-                   -> $HOME/.local/share/linux-passkey/extensions/firefox/manifest.json
+No browser extension is needed: browsers discover Linux Passkey natively as
+a virtual security key (virtual FIDO2 HID device). Setup installs a udev
+rule and adds your user to the input group for that; log out and back in (or
+reboot) once so the group membership applies to your desktop session and
+browsers. If you installed Linux Passkey 0.2.x, remove the old browser
+extension from Chrome/Firefox — it is no longer used.
 
 Check the service with:
   linux-passkey-ctl status
-
-Browsers also discover Linux Passkey natively as a virtual security key
-(virtual FIDO2 HID device). Setup installs a udev rule and adds your user to
-the input group for that; log out and back in (or reboot) once so the group
-membership applies to your desktop session and browsers.
 EOF

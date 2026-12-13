@@ -12,9 +12,9 @@ volunteer project, so allow reasonable time before disclosure.
 ## Scope and status
 
 Linux Passkey is a **developer preview** and is not a production authenticator.
-Browsers reach it two ways — the extension shim for page-level
-`navigator.credentials` calls, and a virtual FIDO2 HID device for native
-passkey prompts — both producing real ES256/EdDSA WebAuthn responses. Read
+Browsers reach it through a virtual FIDO2 HID device that they discover in
+their native passkey prompts, producing real ES256/EdDSA WebAuthn responses.
+Read
 [docs/SECURITY.md](docs/SECURITY.md) for the threat model, protections, and
 known limitations before relying on it.
 

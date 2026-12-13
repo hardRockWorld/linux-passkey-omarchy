@@ -3,7 +3,7 @@
 **A Windows Hello-style passkey manager and approval service for Arch Linux and Omarchy.**
 
 Linux Passkey is a native Qt 6 / Qt Quick desktop application, a small per-user
-daemon, an Omarchy Shell bar widget, and a browser extension that together give
+daemon, and an Omarchy Shell bar widget that together give
 Arch Linux a passkey workflow with system-password or fingerprint approval. No
 phone, no hardware key, and no cloud account.
 
@@ -22,18 +22,17 @@ download page, screenshots, install steps, and the current status.
 
 > [!WARNING]
 > **Developer preview — not a production authenticator.**
-> As of 0.2.1 the daemon produces real ES256/EdDSA WebAuthn attestations and
-> assertion signatures, and the extension returns standards-shaped
-> `PublicKeyCredential` objects for page-level `navigator.credentials` calls.
+> As of 0.3.0 the daemon produces real ES256/EdDSA WebAuthn attestations and
+> assertion signatures for the browsers' native passkey prompts.
 > The approvals, encrypted vault, and Omarchy bar widget are implemented and
 > covered by tests.
 >
 > **Browser-native passkey prompts work through a virtual HID device.**
-> As of 0.2.1 `passkeyd` also presents a virtual FIDO2 HID authenticator
+> `passkeyd` presents a virtual FIDO2 HID authenticator
 > (Linux `uhid`), so Chrome’s and Firefox’s own passkey dialogs — including
 > “login with passkey” — find Linux Passkey like a security key and then ask
 > for your fingerprint. Setup needs a udev rule, `input` group membership, and
-> one logout/login; the extension path covers the rest. See
+> one logout/login. See
 > [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md).
 >
 > **Do not use Linux Passkey for accounts you depend on.** For production
@@ -47,7 +46,7 @@ download page, screenshots, install steps, and the current status.
 Windows Hello and Touch ID make the computer itself a passkey authenticator.
 Linux browsers do not have an equivalent built in. Linux Passkey fills that gap
 with small, auditable pieces: a native manager, a local service, a desktop
-approval prompt, and an extension that bridges browser requests to the service.
+approval prompt, and a virtual HID device that browsers discover natively.
 
 Everything runs locally. There is no account, no telemetry, and no network
 traffic from the service.
@@ -60,7 +59,7 @@ traffic from the service.
 | `passkeyd` | Per-user Python service. Stores credentials in an AES-256-GCM encrypted vault and asks for approval through polkit. |
 | `linux-passkey-ctl` | CLI for status, listing, approving, denying, deleting, and resetting. Used by the bar widget and useful for scripting. |
 | `local.passkey` | Omarchy Shell bar widget: service status, quick controls, recent activity, and approval prompts with an account chooser. |
-| Linux Passkey extension | Chrome/Chromium/Brave/Edge/Vivaldi and Firefox/LibreWolf bridge to the native messaging host. **Experimental.** |
+| Virtual HID authenticator | `uhid`-based FIDO2/U2F device browsers find in their native passkey prompts. No browser extension needed. |
 
 ## Project status
 
@@ -70,7 +69,6 @@ traffic from the service.
 | `passkeyd` service, encrypted vault, polkit approval | Working and tested |
 | Omarchy bar widget | Working; installed automatically when Omarchy is detected |
 | Installer, uninstaller, release packaging | Working |
-| Browser extension bridge | Page-level `navigator.credentials` WebAuthn works (ES256/EdDSA) |
 | Virtual HID authenticator (CTAP2 + U2F) | Native Chrome/Firefox passkey prompts work via `uhid`; no CTAP2 PIN or credential management |
 | CTAP 2.1 / WebAuthn attestation and assertion | WebAuthn create/get implemented over both transports |
 | TPM / hardware-backed keys | Not implemented; keys are software-protected |
@@ -112,8 +110,8 @@ Download the latest source bundle from
 then:
 
 ```bash
-tar -xzf linux-passkey-omarchy-0.2.1.tar.gz
-cd linux-passkey-omarchy-0.2.1
+tar -xzf linux-passkey-omarchy-0.3.0.tar.gz
+cd linux-passkey-omarchy-0.3.0
 
 sudo pacman -S --needed \
   base-devel cmake qt6-base qt6-declarative qt6-svg \
@@ -122,10 +120,10 @@ sudo pacman -S --needed \
 bash packages/install-omarchy.sh
 ```
 
-The installer builds the app, installs everything under `~/.local`, registers
-the native messaging host for installed browsers, installs the Omarchy widget
-when Omarchy is present, and enables the `passkeyd` user service. It does not
-need root.
+The installer builds the app, installs everything under `~/.local`, installs
+the Omarchy widget when Omarchy is present, and enables the `passkeyd` user
+service. It does not need root (one admin prompt for the HID device
+permissions; log out/in once afterwards).
 
 Check that the service is running:
 
@@ -147,8 +145,8 @@ linux-passkey-setup
 ```
 
 `linux-passkey-setup` performs the per-user parts that a package cannot do:
-native messaging manifests, extension files, the Omarchy widget, the
-`passkeyd` user service, and the one-time admin prompt that installs the
+the Omarchy widget, the `passkeyd` user service, and the one-time admin
+prompt that installs the
 `uhid` udev rule and adds your user to the `input` group for the virtual HID
 authenticator (log out/in once afterwards so browsers pick up the group).
 
@@ -173,36 +171,22 @@ runs the Qt test suite offscreen.
 | `~/.local/bin/passkeys` | Desktop app |
 | `~/.local/bin/passkeyd` | Authenticator service |
 | `~/.local/bin/linux-passkey-ctl` | CLI |
-| `~/.local/bin/linux-passkey-native-host` | Browser native messaging wrapper |
-| `~/.local/share/linux-passkey/` | Vault, extension files, native host |
+| `~/.local/share/linux-passkey/` | Vault and master key |
 | `~/.local/share/applications/passkeys.desktop` | Launcher entry |
 | `~/.config/systemd/user/passkeyd.service` | User service (source install) |
 | `~/.config/omarchy/plugins/local.passkey/` | Omarchy bar widget |
 
-## Enabling the browser extension
+## Browser passkey prompts
 
-The installer copies the extension and registers the native host, but browsers
-require one manual step to load an unsigned developer extension.
-
-**Chrome, Chromium, Brave, Edge, Vivaldi**
-
-1. Open `chrome://extensions`.
-2. Enable **Developer mode**.
-3. Choose **Load unpacked**.
-4. Select `~/.local/share/linux-passkey/extensions/chromium`.
-
-The extension ID is fixed (`jdfojcmjpjgijldjgejfdjopdlmodcod`) so the native
-host manifest matches.
-
-**Firefox and LibreWolf**
-
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Choose **Load Temporary Add-on**.
-3. Select `~/.local/share/linux-passkey/extensions/firefox/manifest.json`.
-
-Firefox forgets temporary add-ons when it closes. A permanent install requires
-signing by Mozilla Add-ons; unsigned `.xpi` files cannot be installed in release
-builds of Firefox. See [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md).
+No browser extension is needed. Chrome, Chromium, Brave, Edge, Vivaldi,
+Firefox, and LibreWolf discover Linux Passkey natively through the virtual
+HID device in their own passkey setup and “login with passkey” flows; the
+fingerprint prompt then comes from `passkeyd` via polkit. Setup installs a
+udev rule and adds your user to the `input` group — log out and back in (or
+reboot) once so browsers pick up the group. Verify with
+`linux-passkey-ctl ping` (`uhidAvailable`/`hidActive`). Upgrading from 0.2.x?
+Remove the old Linux Passkey extension from your browser; it is no longer
+used. See [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md).
 
 ## Using the app
 
@@ -225,8 +209,8 @@ passkeys
 
 The **New Passkey** form creates a local inspection entry for the manager. It is
 useful for exploring the UI, but it is not a browser-usable credential. Real
-credential creation happens when a website calls `navigator.credentials` and the
-browser extension routes it to `passkeyd`.
+credential creation happens through the browser's native passkey prompt,
+which reaches `passkeyd` via the virtual HID device.
 
 ### CLI
 
@@ -257,9 +241,8 @@ linux-passkey-ctl reset
 - The service makes no network connections.
 
 This is a software authenticator. Keys are not stored in a TPM or secure
-enclave. Browsers reach it two ways: a virtual HID device for their native
-passkey prompts, and the extension for page-level WebAuthn (including
-platform-only requests). See
+enclave. Browsers reach it through a virtual HID device in their native
+passkey prompts. See
 [docs/SECURITY.md](docs/SECURITY.md) for the full threat model and limitations.
 
 ## Uninstall
@@ -305,8 +288,7 @@ Repository layout:
 src/                  C++ backend, Qt Quick UI, theme, translations
 tests/                Qt Test suite
 packages/
-  browser-extension/  Chromium and Firefox extension sources
-  linux-passkey/      passkeyd, CLI, native messaging host
+  linux-passkey/      passkeyd, virtual HID authenticator, CLI
   omarchy-shell-plugin/local.passkey/
   install-omarchy.sh  Per-user source installer
   linux-passkey-setup Per-user integration (also used by the package)
@@ -315,7 +297,7 @@ packaging/
   arch/PKGBUILD       Arch package recipe
   passkeyd.service    System-wide user unit for the package
 scripts/
-  package-release.sh  Source tarball, extension zips, binary, checksums
+  package-release.sh  Source tarball, binary, checksums
 site/                 Static landing page (Netlify, no build step)
 netlify.toml          Publish and security-header configuration
 docs/                 Install, architecture, security, browser, troubleshooting
@@ -327,7 +309,7 @@ More documentation:
 - [docs/INSTALL.md](docs/INSTALL.md) — detailed install and uninstall guide
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components, IPC, data flow
 - [docs/SECURITY.md](docs/SECURITY.md) — threat model and limitations
-- [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md) — extension setup and signing
+- [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md) — browser integration (virtual HID device)
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — common failures
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development workflow
 

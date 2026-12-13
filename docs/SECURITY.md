@@ -29,7 +29,7 @@ allow reasonable time before public disclosure.
 | IPC | Unix socket in a `0700` runtime directory, socket mode `0600` |
 | UI state | `state.json` mode `0600` in the same private directory |
 | Approval | `pkexec` plus the desktop polkit agent; Omarchy routes it through `omarchy.polkit` |
-| Browser bridge | Native messaging manifests restricted to a fixed Chromium extension ID and a fixed Firefox add-on ID |
+| Browser access | Virtual HID device gated by udev rule + `input` group; socket mode `0600` in a `0700` directory |
 
 ## Threat model
 
@@ -38,14 +38,14 @@ allow reasonable time before public disclosure.
 - Another local user trying to read the vault or connect to the socket.
 - Accidental plaintext leakage of stored credentials.
 - A website silently creating or using a passkey without a visible prompt.
-- A malicious page trying to talk to the native host without the extension.
+- A malicious website trying to create or use a passkey without a browser prompt.
 - Loss of the vault file without the keyring key.
 
 ### Out of scope
 
 - An attacker with your user account, root, or the ability to ptrace your
   processes. They can read the keyring, the unlocked vault, and the socket.
-- Malicious browser extensions with native messaging or page-injection rights.
+- Malicious browser extensions with page-injection rights.
 - Compromise of the polkit agent or the desktop session.
 - Physical attacks, cold-boot attacks, or memory scraping.
 - Malware running as your user while `passkeyd` is unlocked.
@@ -53,15 +53,14 @@ allow reasonable time before public disclosure.
 
 ## Known limitations
 
-**This is a developer preview.** The daemon now produces real WebAuthn create
-and get responses for page-level calls, but the browser integration is still
-limited:
+**This is a developer preview.** Browsers reach the daemon through a virtual
+FIDO2 HID device (`uhid`), which produces real WebAuthn/CTAP2 create and get
+responses in the browsers’ native prompts:
 
-- Browsers reach the daemon two ways: the extension shim (page JavaScript) and
-  a virtual FIDO2 HID device for native browser prompts. The HID device is a
-  *roaming* (security-key style) authenticator: requests that insist on a
-  platform authenticator still need the shim, and native conditional UI only
-  proceeds after you pick the account (that pick is the presence gesture).
+- The HID device is a *roaming* (security-key style) authenticator: requests
+  that insist on a platform authenticator will not use it, and native
+  conditional UI only proceeds after you pick the account (that pick is the
+  presence gesture).
 - The virtual HID device is only as trustworthy as your session: any local
   process that can open the device (same `input`-group ACLs) can ask the
   daemon to create/sign credentials, but every operation still requires the
@@ -72,9 +71,6 @@ limited:
   reject them.
 - CTAP2 PIN protocols and credential management are not implemented;
   `authenticatorReset` is refused so credentials cannot be wiped over HID.
-- In the shim, native conditional mediation and `cross-platform` requests are
-  deliberately passed through to the browser, which can then use the HID
-  device.
 
 Additional caveats:
 
@@ -87,11 +83,8 @@ Additional caveats:
 - A record created in the manager while the service is stopped is an
   inspection-only placeholder (`browserUsable: false`). With the service
   running, the manager writes a real encrypted record through `passkeyd`.
-- Firefox requires a temporary add-on or a Mozilla-signed build. An unsigned
-  `.xpi` is not installable in release Firefox.
-- The Chromium extension is loaded unpacked or must be published to the Chrome
-  Web Store. Loading unpacked extensions is a developer workflow, not a
-  hardened deployment.
+- If you upgraded from 0.2.x, remove the old Linux Passkey browser extension;
+  it is no longer used or shipped.
 
 ## Recommendations
 
@@ -100,10 +93,10 @@ Additional caveats:
 - Use a hardware security key or a phone passkey for accounts you rely on.
 - Keep `~/.local/share/linux-passkey` and your home directory private.
 - Use full-disk encryption.
-- Review the source before installing. The service is a single readable Python
-  file plus a small native host.
-- Remove the extension and run `linux-passkey-uninstall --purge` if you stop
-  using the project.
+- Review the source before installing. The service is a small set of readable
+  Python files.
+- Run `linux-passkey-uninstall --purge` if you stop using the project (and
+  remove the old browser extension if you had 0.2.x installed).
 
 ## Cryptography details
 

@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] — 2026-12-14
+
+The browser extension is gone; the virtual HID authenticator is the only
+browser path.
+
+### Removed
+
+- Chromium/Firefox browser extension (`packages/browser-extension/`) and
+  the native messaging host. Browsers discover Linux Passkey natively
+  through the virtual HID device (CTAP2 + U2F), so the extension's
+  page-level shim, unpacked-load steps, and Firefox temporary add-on were
+  only adding maintenance and confusion. Release assets no longer ship
+  extension zips; the installer and setup no longer register native
+  messaging manifests.
+
+### Changed
+
+- Docs, website, installer, setup, PKGBUILD, and release packaging now
+  describe only the HID path, including its prerequisites (udev rule +
+  `input` group + one logout/login).
+- `linux-passkey-setup` no longer copies extension files or writes native
+  messaging manifests; the installer cleans up 0.2.x extension leftovers.
+
+### Known limitations
+
+- Requests pinned to `authenticatorAttachment: "platform"` are not served
+  (the device is roaming-style); there is no extension shim any more.
+- `isUserVerifyingPlatformAuthenticatorAvailable()` returns `false`, as on
+  any Linux setup without a platform authenticator.
+
+### Upgrading from 0.2.x
+
+Install 0.3.0, run `linux-passkey-setup` once, log out/in, and remove the
+old Linux Passkey extension from Chrome/Firefox.
+
 ## [0.2.1] — 2026-12-14
 
 Browsers now discover Linux Passkey in their native passkey prompts.

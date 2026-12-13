@@ -41,14 +41,6 @@ and runs the Qt test suite offscreen.
   python3 -m py_compile packages/linux-passkey/*.py packages/linux-passkey/linux-passkey-ctl
   ```
 
-- Extension JavaScript parses:
-
-  ```bash
-  for file in packages/browser-extension/*.js; do
-    node --check "$file"
-  done
-  ```
-
 - New user-facing strings are added to `src/i18n/en.json` and `src/i18n/da.json`.
   The test suite checks that the English catalog matches the sources.
 - New files under `src/` are picked up automatically by the CMake glob; no build

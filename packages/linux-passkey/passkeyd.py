@@ -50,7 +50,7 @@ try:
 except ImportError:  # pragma: no cover - non-Unix fallback
     pwd = None  # type: ignore[assignment]
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "linux-passkey"
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "linux-passkey"
@@ -1332,7 +1332,7 @@ class PasskeyDaemon:
     # -- CTAP2 (virtual HID authenticator) -------------------------------
     #
     # The browser talks CTAPHID/CTAP2 to uhid_authenticator.py, which forwards
-    # to these operations over the same Unix socket as the extension bridge.
+    # to these operations over the daemon Unix socket.
     # The browser builds clientDataJSON itself, so requests carry its hash.
     # Error replies use CTAP2 status codes in "ctapStatus" so the HID layer
     # can return them verbatim.
@@ -2057,7 +2057,7 @@ class PasskeyDaemon:
         This is what lets Chrome's and Firefox's *native* passkey prompts
         find Linux Passkey as a security-key-like device and then trigger
         the fingerprint/polkit approval. Failure is never fatal: the
-        extension bridge keeps working on its own.
+        daemon keeps working on its own.
         """
         self._hid_active = False
         self._hid_authenticator = None
@@ -2066,8 +2066,8 @@ class PasskeyDaemon:
         if not os.path.exists("/dev/uhid") or not os.access("/dev/uhid", os.R_OK | os.W_OK):
             print(
                 "passkeyd: /dev/uhid is not accessible; virtual HID authenticator "
-                "disabled (install packaging/udev/99-linux-passkey-uhid.rules and "
-                "add your user to the input group, then log in again)",
+                "disabled (install the udev rule and modules-load snippet from "
+                "packaging/, add your user to the input group, then log in again)",
                 file=sys.stderr,
                 flush=True,
             )

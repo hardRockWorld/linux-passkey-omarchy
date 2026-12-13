@@ -140,7 +140,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c2.2 2.4 3.3 5.4 3.3 9S14.2 18.6 12 21c-2.2-2.4-3.3-5.4-3.3-9S9.8 5.4 12 3z"/></svg>
           </span>
           <h3>Browser bridge <span class="tag">Experimental</span></h3>
-          <p>Chromium-family and Firefox extensions forward page-level WebAuthn requests and return real ES256/EdDSA <code>PublicKeyCredential</code> responses. Native browser prompts use the virtual HID device instead.</p>
+          <p>Chrome, Chromium, Brave, Edge, Vivaldi, Firefox, and LibreWolf discover the virtual HID device in their native passkey prompts. No browser extension is needed.</p>
         </article>
       </div>
     </section>
@@ -152,7 +152,7 @@
         <p>
           Linux Passkey is a developer preview. The desktop app, vault, approval flow,
           installer, and Omarchy widget work. Browsers reach it natively through a
-          virtual HID authenticator and through the page-level extension bridge.
+          virtual HID authenticator, with fingerprint approval in the desktop prompt.
         </p>
       </div>
 
@@ -175,9 +175,8 @@
           <h3>Still experimental</h3>
           <ul>
             <li>Virtual HID device needs the udev rule + input group and one logout/login</li>
-            <li>Platform-only WebAuthn requests still need the browser extension</li>
+            <li>Platform-only WebAuthn requests are not served (device is roaming-style)</li>
             <li>No TPM or hardware-backed key storage</li>
-            <li>Firefox needs a temporary add-on or Mozilla signing</li>
             <li>No CTAP2 PIN protocols or credential management</li>
           </ul>
         </article>
@@ -253,8 +252,8 @@ linux-passkey-setup</code></pre>
         </div>
         <p class="small">
           A polkit authentication agent is required for approval. Omarchy ships one; on plain
-          Arch install one for your desktop. The browser extension needs one manual load step —
-          see the <a href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/BROWSER-EXTENSION.md">browser extension guide</a>.
+          Arch install one for your desktop. No browser extension is needed — see the
+          <a href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/BROWSER-EXTENSION.md">browser integration guide</a>.
         </p>
       </div>
     </section>
@@ -264,7 +263,7 @@ linux-passkey-setup</code></pre>
         <p class="kicker">Downloads</p>
         <h2>Get Linux Passkey 0.2.1.</h2>
         <p>
-          Source bundle, prebuilt Arch package, and browser extension packages. Every asset is
+          Source bundle and prebuilt Arch package. Every asset is
           listed with SHA-256 checksums on the release page.
         </p>
       </div>
@@ -276,7 +275,7 @@ linux-passkey-setup</code></pre>
             <h3>Source bundle</h3>
             <span class="download-arrow" aria-hidden="true">↗</span>
           </div>
-          <p>Full source, installer, daemon, extensions, and documentation.</p>
+          <p>Full source, installer, daemon, and documentation.</p>
           <span class="download-file">linux-passkey-omarchy-0.2.1.tar.gz · 372 KB</span>
         </a>
 
@@ -290,26 +289,8 @@ linux-passkey-setup</code></pre>
           <span class="download-file">linux-passkey-omarchy-0.2.1-1-x86_64.pkg.tar.zst · 142 KB</span>
         </a>
 
-        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.2.1/linux-passkey-chrome-0.2.1.zip">
-          <span class="download-label">Browser extension</span>
-          <div class="download-top">
-            <h3>Chromium family</h3>
-            <span class="download-arrow" aria-hidden="true">↗</span>
-          </div>
-          <p>Chrome, Chromium, Brave, Edge, and Vivaldi. Page-level WebAuthn works. For local use, load the installer’s extension directory; this zip is for store publishing.</p>
-          <span class="download-file">linux-passkey-chrome-0.2.1.zip · 7 KB</span>
-        </a>
-
-        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.2.1/linux-passkey-firefox-0.2.1.zip">
-          <span class="download-label">Browser extension</span>
-          <div class="download-top">
-            <h3>Firefox and LibreWolf</h3>
-            <span class="download-arrow" aria-hidden="true">↗</span>
-          </div>
-          <p>Page-level WebAuthn works. Load temporarily, or sign the package through Mozilla Add-ons.</p>
-          <span class="download-file">linux-passkey-firefox-0.2.1.zip · 7 KB</span>
-        </a>
-      </div>
+        
+              </div>
 
       <p class="release-link">
         <a class="inline-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/tag/v0.2.1">Release notes, checksums, and every asset →</a>
@@ -372,7 +353,7 @@ omarchy bar put local.passkey --section right</code></pre>
           <span aria-hidden="true">↗</span>
         </a>
         <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/BROWSER-EXTENSION.md">
-          <span><strong>Browser extension</strong><small>Loading, native messaging, signing, native-UI limits</small></span>
+          <span><strong>Browser integration</strong><small>Virtual HID device, setup, and limits</small></span>
           <span aria-hidden="true">↗</span>
         </a>
         <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/TROUBLESHOOTING.md">

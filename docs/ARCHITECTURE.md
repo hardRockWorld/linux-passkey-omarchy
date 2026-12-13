@@ -1,32 +1,33 @@
 # Architecture
 
-Linux Passkey is four cooperating pieces:
+Linux Passkey is four cooperating pieces. Browsers talk to `passkeyd`
+through a virtual HID authenticator — no browser extension is involved:
 
 ```text
 ┌──────────────────────────────┐
-│ Browser (web page)           │
-│  navigator.credentials.*     │
+│ Browser (native WebAuthn)    │
+│  passkey prompts / chooser   │
 └──────────────┬───────────────┘
-               │ injected.js (page context)
+               │ CTAPHID over /dev/hidrawN (virtual USB HID device)
                ▼
 ┌──────────────────────────────┐
-│ Browser extension            │
-│  content.js + background.js  │
+│ uhid_authenticator.py        │  CTAP2/CBOR + CTAP1/U2F transport
+│  (runs inside passkeyd)      │
 └──────────────┬───────────────┘
-               │ native messaging (length-prefixed JSON)
+               │ ctap_* over Unix socket
                ▼
-┌──────────────────────────────┐      ┌───────────────────────────┐
-│ linux-passkey-native-host    │─────▶│ passkeyd                   │
-│  (stdio bridge)              │ Unix │  - vault                  │
-└──────────────────────────────┘ socket│  - approval state         │
-                                       │  - encrypted credentials  │
-                                       └───────────┬───────────────┘
-                                                   │ polkit
-                                                   ▼
-                                       ┌───────────────────────────┐
-                                       │ Desktop authentication    │
-                                       │  password / fingerprint   │
-                                       └───────────────────────────┘
+┌──────────────────────────────┐
+│ passkeyd                      │
+│  - vault                      │
+│  - approval state             │
+│  - encrypted credentials      │
+└──────────────┬───────────────┘
+               │ polkit
+               ▼
+┌──────────────────────────────┐
+│ Desktop authentication       │
+│  password / fingerprint      │
+└──────────────────────────────┘
 
 ┌──────────────────────────────┐
 │ passkeys (Qt 6 / QML)        │──── Unix socket / state.json ────┐
@@ -64,47 +65,55 @@ A Python daemon listening on an `AF_UNIX` socket. It:
 - Stores credentials in an encrypted vault.
 - Publishes `state.json` for the app and bar widget.
 - Handles `status`, `list`, `delete`, `reset`, `set_require_uv`,
-  `approve_pending`, `deny_pending`, `webauthn_create`, and `webauthn_get`.
+  `approve_pending`, `deny_pending`, the WebAuthn `webauthn_create` /
+  `webauthn_get` operations, and the CTAP operations below.
 - Asks for approval with `pkexec` and, on Omarchy, the `omarchy.polkit` helper.
 - Holds the pending request until the user approves or denies it, or the
-  45-second timeout expires.
+  timeout expires.
+
+### `uhid_authenticator.py` — virtual HID authenticator
+
+Runs inside `passkeyd` (started from `serve()` when `/dev/uhid` is
+accessible) and creates a virtual USB HID device via `/dev/uhid` (FIDO usage
+page `0xF1D0`, unnumbered 64-byte reports, vendor `1209`, product `6c70`). It
+terminates CTAPHID framing and CTAP2/CBOR (`MakeCredential`, `GetAssertion`,
+`GetInfo`, `GetNextAssertion`) plus CTAP1/U2F over `CTAPHID_MSG`, and forwards
+each operation to the daemon as a `ctap_*` socket request — the same crypto,
+vault, and approval flow as every other operation. Long operations run on a
+worker thread with CTAPHID keepalive packets; `CTAPHID_CANCEL` is forwarded as
+`webauthn_cancel`. `authenticatorReset` is refused outright. Access is gated
+by the udev rule in `packaging/udev/99-linux-passkey-uhid.rules` plus `input`
+group membership (effective from the next login session). Disable with
+`LINUX_PASSKEY_DISABLE_HID=1`; per-packet traces with
+`LINUX_PASSKEY_HID_DEBUG=1`.
+
+Two host quirks worth knowing if you touch this code:
+
+- Chrome’s GetInfo parser treats a present-but-false `clientPin` option as
+  “PIN supported, not set” and then requires `pinUvAuthProtocols`; omitting
+  `clientPin` entirely keeps Chrome on the CTAP2 path.
+- GetInfo key `0x0a` is the algorithms array in the current mapping
+  (`[{alg, type}, …]`), not `defaultCredProtect`.
 
 ### `linux-passkey-ctl`
 
 A small CLI that sends one JSON command to the socket and prints the JSON
 response. The Omarchy widget uses it for approve, deny, and policy changes.
 
-### `linux-passkey-native-host`
-
-The browser native messaging host. It implements the native messaging wire
-format (4-byte little-endian length followed by UTF-8 JSON), forwards each
-message to `passkeyd`, and writes the response back to the browser.
-
-### Browser extension
-
-- `content.js` injects the page-context script and relays messages.
-- `injected.js` overrides `navigator.credentials.create` and
-  `navigator.credentials.get` and reports platform-authenticator availability.
-- `background.js` calls `runtime.sendNativeMessage` to
-  `org.linuxpasskey.host`.
-- The Chromium manifest pins an extension key so the unpacked extension ID is
-  stable and matches the native host’s `allowed_origins`.
-- The Firefox manifest uses the fixed ID `passkey@linuxpasskey.local` and the
-  same native host name.
-
 ## Data flow: browser sign-in
 
-1. A page calls `navigator.credentials.get({ publicKey: ... })`.
-2. `injected.js` forwards the request through `content.js` and `background.js`
-   to the native host.
-3. The native host sends JSON over the Unix socket to `passkeyd`.
-4. `passkeyd` looks up matching credentials, publishes a pending request in
-   `state.json`, and waits.
-5. The Omarchy widget or the Passkeys app shows the request. Approval calls
+1. The browser discovers the virtual HID device and sends CTAPHID/CTAP2 (or
+   CTAP1/U2F) to `uhid_authenticator.py`.
+2. The HID layer decodes CBOR/APDU and forwards a `ctap_*` /
+   `ctap_u2f_*` request over the Unix socket to `passkeyd`.
+3. `passkeyd` looks up matching credentials, publishes a pending request in
+   `state.json`, sends keepalive packets while it waits, and runs polkit
+   approval (password/fingerprint).
+4. The Omarchy widget or the Passkeys app shows the request. Approval calls
    `linux-passkey-ctl approve` / `approve_pending`.
-6. `passkeyd` runs polkit. On success it returns the credential data to the
-   browser, updates `lastUsedAt` and the recent-activity list, and republishes
-   state.
+5. On success `passkeyd` signs the assertion (or builds the attestation),
+   updates `lastUsedAt` and the recent-activity list, and republishes state;
+   the HID layer returns the CTAP response to the browser.
 
 ## Data flow: desktop app
 
@@ -128,11 +137,10 @@ manage its settings; it shows “passkeyd stopped”.
 | `$XDG_DATA_HOME/linux-passkey/credentials.json` | Local fallback store used when the service is down |
 | `$XDG_RUNTIME_DIR/linux-passkey/passkeyd.sock` | Unix socket, mode `0600` |
 | `$XDG_RUNTIME_DIR/linux-passkey/state.json` | UI-facing state, mode `0600` |
+| `/dev/uhid`, `/dev/hidraw*` | Virtual HID authenticator device nodes (udev rule + `input` group) |
+| `/etc/udev/rules.d/99-linux-passkey-uhid.rules` | Device access rules (installed by setup or the Arch package) |
 | `~/.config/systemd/user/passkeyd.service` | Source-install user unit |
 | `~/.config/omarchy/plugins/local.passkey/` | Omarchy widget |
-| `~/.local/share/linux-passkey/extensions/` | Installed browser extension copy |
-| `~/.mozilla/native-messaging-hosts/org.linuxpasskey.host.json` | Firefox host |
-| `~/.config/<browser>/NativeMessagingHosts/org.linuxpasskey.host.json` | Chromium host |
 
 ## Vault format
 
@@ -153,67 +161,35 @@ RP ID, RP name, username, display name, algorithm, discoverability,
 `credProtect` level, `hmacSecret`, timestamps, user handle, signature counter,
 COSE public key, and the encrypted-at-rest PEM private key (`privateKeyPem`).
 Records created in the manager while the service is stopped are marked
-`source: "app"` and `browserUsable: false`.
+`source: "app"` and `browserUsable: false`. Credentials created over U2F store
+the RP only as `rpIdHash` (the U2F appParam); CTAP2 matching finds them by
+hashing the requested RP ID.
 
 On startup `passkeyd` tries every available key: the environment override, the
 keyring entry, and `master.key`. If none decrypts an existing vault, the file is
 renamed to `vault.enc.unreadable-<timestamp>` and a fresh vault is created, so a
 lost key does not crash-loop the service.
 
-## Native messaging protocol
-
-The host implements the standard Chromium/Firefox format:
-
-```text
-[4-byte little-endian length][UTF-8 JSON body]
-```
-
-The body is the same JSON command the Unix socket accepts. The host is a thin
-stdio-to-Unix-socket adapter; all policy and storage live in `passkeyd`.
-
 ## WebAuthn implementation
 
-`passkeyd` now implements the authenticator side of WebAuthn create/get:
+`passkeyd` implements the authenticator side of WebAuthn create/get:
 
 1. ES256 (ECDSA P-256) and EdDSA (Ed25519) key generation and PEM storage.
 2. CBOR encoding for COSE public keys, attestation objects, and extension
    outputs.
 3. `clientDataJSON` construction with type, challenge, origin, and
-   `crossOrigin`.
+   `crossOrigin` (page-level operations), or direct `clientDataHash` use
+   (CTAP operations, where the browser builds `clientDataJSON`).
 4. Authenticator data with RP ID hash, flags, sign counter, AAGUID, credential
    ID, and credential public key.
-5. `none` and `packed` self-attestation.
+5. `none` and `packed` self-attestation (CTAP2 uses packed).
 6. Assertion signatures over
-   `authenticatorData || SHA-256(clientDataJSON)`.
+   `authenticatorData || SHA-256(clientDataJSON)` (or the clientData hash).
 7. Signature counters, discoverable credentials, user handles, `excludeCredentials`,
    `allowCredentials`, `userVerification`, `residentKey`, and `timeout`.
 8. `credProtect` reporting and `hmac-secret`/PRF output.
-
-`injected.js` rebuilds `PublicKeyCredential`,
-`AuthenticatorAttestationResponse`, and `AuthenticatorAssertionResponse` with
-ArrayBuffers, prototypes, `getClientExtensionResults()`, and `toJSON()`.
-
-## Virtual HID authenticator
-
-`uhid_authenticator.py` runs inside `passkeyd` and creates a virtual USB HID
-device via `/dev/uhid` (FIDO usage page `0xF1D0`, unnumbered 64-byte reports).
-It terminates CTAPHID framing and CTAP2/CBOR (`MakeCredential`,
-`GetAssertion`, `GetInfo`, `GetNextAssertion`) plus CTAP1/U2F over
-`CTAPHID_MSG`, and forwards each operation to `passkeyd` as a `ctap_*` socket
-request — the same crypto, vault, and approval flow as the extension path.
-Long operations run on a worker thread with CTAPHID keepalive packets;
-`CTAPHID_CANCEL` is forwarded as `webauthn_cancel`. `authenticatorReset` is
-refused outright. Access is gated by the udev rule in
-`packaging/udev/99-linux-passkey-uhid.rules` plus `input` group membership
-(effective from the next login session).
-
-Two host quirks worth knowing if you touch this code:
-
-- Chrome’s GetInfo parser treats a present-but-false `clientPin` option as
-  “PIN supported, not set” and then requires `pinUvAuthProtocols`; omitting
-  `clientPin` entirely keeps Chrome on the CTAP2 path.
-- GetInfo key `0x0a` is the algorithms array in the current mapping
-  (`[{alg, type}, …]`), not `defaultCredProtect`.
+9. CTAP1/U2F register/authenticate with per-credential self-signed
+   attestation certificates.
 
 ## What is still missing
 

@@ -3,21 +3,18 @@ set -euo pipefail
 
 # Linux Passkey — per-user integration for a source install or Arch package.
 #
-# This script does not need root. It registers the native messaging host for
-# installed browsers, copies the browser extension, installs the Omarchy bar
-# widget, and enables the passkeyd user service.
+# This script does not need root (except one optional admin prompt for the
+# virtual HID device permissions). It installs the Omarchy bar widget,
+# enables the passkeyd user service, and sets up HID permissions. Browsers
+# discover Linux Passkey natively via the virtual HID device; no browser
+# extension or native messaging registration is involved any more.
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BINDIR="${LINUX_PASSKEY_BINDIR:-$SELF_DIR}"
 PREFIX="$(cd "$BINDIR/.." && pwd)"
 SHARE="${LINUX_PASSKEY_SHARE_DIR:-$PREFIX/share/linux-passkey}"
 
-EXT_SRC="$SHARE/browser-extension"
 PLUGIN_SRC="$SHARE/omarchy-shell-plugin/local.passkey"
-NATIVE_HOST="$BINDIR/linux-passkey-native-host"
-
-CHROMIUM_EXT_ID="jdfojcmjpjgijldjgejfdjopdlmodcod"
-FIREFOX_EXT_ID="passkey@linuxpasskey.local"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 note() { printf '  %s\n' "$*"; }
@@ -27,7 +24,7 @@ note() { printf '  %s\n' "$*"; }
 # discover Linux Passkey in their *native* passkey prompts. That needs a udev
 # rule (session/group access to /dev/uhid and the virtual hidraw device) and
 # membership in the input group. Both need a one-time admin prompt; failures
-# here are non-fatal (the extension bridge keeps working without HID).
+# here are non-fatal (the daemon itself keeps working without HID).
 ensure_uhid_access() {
   [ "${LINUX_PASSKEY_SKIP_UDEV:-0}" = "1" ] && return 0
   command -v pkexec >/dev/null 2>&1 || {
@@ -56,16 +53,38 @@ ensure_uhid_access() {
     && cmp -s "$rule_src" /etc/udev/rules.d/99-linux-passkey-uhid.rules; then
     need_rule=0
   fi
+  local mod_src=""
+  local mod_candidate
+  for mod_candidate in \
+    "$SHARE/modules-load.d/linux-passkey.conf" \
+    "$PREFIX/share/linux-passkey/modules-load.d/linux-passkey.conf" \
+    "/usr/lib/modules-load.d/linux-passkey.conf"; do
+    if [ -f "$mod_candidate" ]; then
+      mod_src="$mod_candidate"
+      break
+    fi
+  done
+  local need_mod=0
+  if [ -n "$mod_src" ] && ! cmp -s "$mod_src" /etc/modules-load.d/linux-passkey.conf 2>/dev/null; then
+    need_mod=1
+  fi
   local need_group=0
   if ! getent group input | grep -qw "$USER"; then
     need_group=1
   fi
-  [ "$need_rule" -eq 0 ] && [ "$need_group" -eq 0 ] && return 0
+  [ "$need_rule" -eq 0 ] && [ "$need_mod" -eq 0 ] && [ "$need_group" -eq 0 ] && return 0
 
   echo "Setting up permissions for the virtual HID authenticator (one admin prompt)..."
   local script=""
   if [ "$need_rule" -eq 1 ]; then
-    script="install -Dm0644 '$rule_src' /etc/udev/rules.d/99-linux-passkey-uhid.rules && udevadm control --reload-rules; modprobe uhid 2>/dev/null; udevadm trigger --action=change --subsystem-match=misc 2>/dev/null; true"
+    script="install -Dm0644 '$rule_src' /etc/udev/rules.d/99-linux-passkey-uhid.rules && udevadm control --reload-rules; udevadm trigger --action=change --subsystem-match=misc 2>/dev/null; true"
+  fi
+  if [ "$need_mod" -eq 1 ]; then
+    [ -n "$script" ] && script="$script; "
+    script="${script}install -Dm0644 '$mod_src' /etc/modules-load.d/linux-passkey.conf"
+  fi
+  if [ "$need_rule" -eq 1 ] || [ "$need_mod" -eq 1 ]; then
+    script="${script}; modprobe uhid 2>/dev/null; udevadm trigger --action=change --subsystem-match=misc 2>/dev/null; true"
   fi
   if [ "$need_group" -eq 1 ]; then
     [ -n "$script" ] && script="$script; "
@@ -87,67 +106,8 @@ ensure_uhid_access() {
   return 0
 }
 
-[ -x "$NATIVE_HOST" ] || die "native messaging host not found at $NATIVE_HOST"
-[ -d "$EXT_SRC" ] || die "browser extension files not found at $EXT_SRC"
 [ -f "$BINDIR/passkeyd" ] || die "passkeyd not found at $BINDIR/passkeyd"
 [ -f "$BINDIR/linux-passkey-ctl" ] || die "linux-passkey-ctl not found at $BINDIR/linux-passkey-ctl"
-
-echo "Installing browser extension files..."
-EXT_BASE="$HOME/.local/share/linux-passkey/extensions"
-install -d -m 0755 "$EXT_BASE/chromium" "$EXT_BASE/firefox"
-for file in background.js content.js injected.js; do
-  install -m 0644 "$EXT_SRC/$file" "$EXT_BASE/chromium/$file"
-  install -m 0644 "$EXT_SRC/$file" "$EXT_BASE/firefox/$file"
-done
-install -m 0644 "$EXT_SRC/manifest.json" "$EXT_BASE/chromium/manifest.json"
-install -m 0644 "$EXT_SRC/manifest.firefox.json" "$EXT_BASE/firefox/manifest.json"
-note "Chromium-family: $EXT_BASE/chromium"
-note "Firefox-family:  $EXT_BASE/firefox"
-
-echo "Registering the native messaging host..."
-CHROMIUM_DIRS=(
-  "$HOME/.config/google-chrome/NativeMessagingHosts"
-  "$HOME/.config/chromium/NativeMessagingHosts"
-  "$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts"
-  "$HOME/.config/microsoft-edge/NativeMessagingHosts"
-  "$HOME/.config/microsoft-edge-dev/NativeMessagingHosts"
-  "$HOME/.config/vivaldi/NativeMessagingHosts"
-)
-for dir in "${CHROMIUM_DIRS[@]}"; do
-  install -d -m 0755 "$dir"
-  cat > "$dir/org.linuxpasskey.host.json" <<EOF
-{
-  "name": "org.linuxpasskey.host",
-  "description": "Linux Passkey Native Messaging Host",
-  "path": "$NATIVE_HOST",
-  "type": "stdio",
-  "allowed_origins": [
-    "chrome-extension://$CHROMIUM_EXT_ID/"
-  ]
-}
-EOF
-  note "$dir/org.linuxpasskey.host.json"
-done
-
-FIREFOX_DIRS=(
-  "$HOME/.mozilla/native-messaging-hosts"
-  "$HOME/.librewolf/native-messaging-hosts"
-)
-for dir in "${FIREFOX_DIRS[@]}"; do
-  install -d -m 0755 "$dir"
-  cat > "$dir/org.linuxpasskey.host.json" <<EOF
-{
-  "name": "org.linuxpasskey.host",
-  "description": "Linux Passkey Native Messaging Host",
-  "path": "$NATIVE_HOST",
-  "type": "stdio",
-  "allowed_extensions": [
-    "$FIREFOX_EXT_ID"
-  ]
-}
-EOF
-  note "$dir/org.linuxpasskey.host.json"
-done
 
 ensure_uhid_access
 
@@ -205,5 +165,7 @@ if id -Gn 2>/dev/null | grep -qw input; then
 else
   echo "              if you just joined the input group, log out/in once to activate it."
 fi
-echo "  Chromium:   chrome://extensions -> Developer mode -> Load unpacked -> $EXT_BASE/chromium"
-echo "  Firefox:    about:debugging#/runtime/this-firefox -> Load Temporary Add-on -> $EXT_BASE/firefox/manifest.json"
+echo "  Browsers:   no extension needed; Chrome/Firefox discover the virtual"
+echo "              HID device in their native passkey prompts."
+echo "              (Upgrading from 0.2.x? Remove the old Linux Passkey extension"
+echo "              from your browser — it is no longer used.)"
