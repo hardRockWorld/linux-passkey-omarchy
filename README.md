@@ -9,12 +9,16 @@ phone, no hardware key, and no cloud account.
 
 [![Build & Test](https://github.com/hardRockWorld/linux-passkey-omarchy/actions/workflows/build-test.yml/badge.svg)](https://github.com/hardRockWorld/linux-passkey-omarchy/actions/workflows/build-test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Website](https://img.shields.io/badge/Website-passkey--omarchy.netlify.app-9ECE6A?logo=netlify&logoColor=white)](https://passkey-omarchy.netlify.app/)
 [![Arch Linux](https://img.shields.io/badge/Arch_Linux-1793D1?logo=arch-linux&logoColor=white)](https://archlinux.org)
 [![Omarchy](https://img.shields.io/badge/Omarchy-4.6%2B-9ECE6A)](https://omarchy.org)
 
 <p align="center">
   <img src="docs/screenshots/app.png" alt="The Passkeys manager on Omarchy" width="900">
 </p>
+
+Visit the **[project website](https://passkey-omarchy.netlify.app/)** for the
+download page, screenshots, install steps, and the current status.
 
 > [!WARNING]
 > **Developer preview — not a production authenticator.**
@@ -306,6 +310,7 @@ docs/                 Install, architecture, security, browser, troubleshooting
 
 More documentation:
 
+- [Project website](https://passkey-omarchy.netlify.app/) — landing page, downloads, and status
 - [docs/INSTALL.md](docs/INSTALL.md) — detailed install and uninstall guide
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components, IPC, data flow
 - [docs/SECURITY.md](docs/SECURITY.md) — threat model and limitations

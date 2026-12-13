@@ -8,8 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Static landing page under `site/` and a Netlify configuration with security
-  headers and no build step.
+- Static landing page under `site/`, deployed at
+  <https://passkey-omarchy.netlify.app/>, with a Netlify configuration that
+  adds security headers and needs no build step.
 
 ## [0.1.0] — 2026-12-13
 
