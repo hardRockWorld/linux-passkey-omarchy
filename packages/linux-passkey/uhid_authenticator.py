@@ -93,12 +93,11 @@ HID_ERR_LOCK_REQUIRED = 0x0A
 HID_ERR_INVALID_CHANNEL = 0x0B
 HID_ERR_OTHER = 0x7F
 
-# INIT response capability bits. Hosts differ on whether CBOR is bit 0x02
-# (spec text) or 0x04 (libfido2's FIDO_CAP_CBOR), so advertise both bits;
-# every host accepts the combination, and NMSG is left off so hosts that
-# probe with CTAP1/U2F messages still get a clean error instead of silence.
+# INIT response capability bits.
+# 0x01 = WINK, 0x04 = CBOR; NMSG (0x08) is left off so hosts that probe
+# with CTAP1/U2F messages still get a clean response instead of silence.
 CAP_WINK = 0x01
-CAP_CBOR = 0x06  # 0x02 | 0x04, see above
+CAP_CBOR = 0x04
 CAP_NMSG = 0x00
 
 # CTAP2 CBOR opcodes.
@@ -110,6 +109,7 @@ CTAP_RESET = 0x07
 CTAP_GET_NEXT_ASSERTION = 0x08
 CTAP_BIO_ENROLLMENT = 0x09
 CTAP_CREDENTIAL_MANAGEMENT = 0x0A
+CTAP_SELECTION = 0x0B
 CTAP_LARGE_BLOBS = 0x0C
 CTAP_CONFIG = 0x0D
 
@@ -607,7 +607,7 @@ class AuthenticatorCore:
         stop_keepalive = threading.Event()
 
         def keepalive_loop() -> None:
-            while not stop_keepalive.wait(0.5):
+            while not stop_keepalive.wait(0.15):
                 try:
                     self._send_keepalive(cid)
                 except Exception:
@@ -738,6 +738,12 @@ class AuthenticatorCore:
 
         if opcode == CTAP_GET_INFO:
             return bytes([CTAP_OK]) + cbor_encode(self._get_info())
+        if opcode == CTAP_SELECTION:
+            # Firefox (authenticator-rs) sends CTAP 2.1 authenticatorSelection
+            # right after GetInfo before MakeCredential/GetAssertion. Returning
+            # CTAP_OK selects this virtual device so the actual WebAuthn call
+            # proceeds immediately to the fingerprint/polkit prompt.
+            return bytes([CTAP_OK])
         if opcode == CTAP_MAKE_CREDENTIAL:
             return self._make_credential(params, op_id)
         if opcode == CTAP_GET_ASSERTION:
@@ -929,7 +935,14 @@ class AuthenticatorCore:
         user_handle = result.get("userHandle")
         if user_handle:
             try:
-                response[4] = {"id": b64u_decode(str(user_handle))}
+                user_entity: dict[str, Any] = {"id": b64u_decode(str(user_handle))}
+                username = str(result.get("username") or "").strip()
+                display_name = str(result.get("displayName") or "").strip()
+                if username:
+                    user_entity["name"] = username
+                if display_name:
+                    user_entity["displayName"] = display_name
+                response[4] = user_entity
             except Exception:
                 pass
         match_count = result.get("matchCount")

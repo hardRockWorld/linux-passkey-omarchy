@@ -22,18 +22,22 @@ download page, screenshots, install steps, and the current status.
 
 > [!WARNING]
 > **Developer preview — not a production authenticator.**
-> As of 0.3.0 the daemon produces real ES256/EdDSA WebAuthn attestations and
-> assertion signatures for the browsers' native passkey prompts.
+> As of 0.3.1 the daemon produces real ES256/EdDSA WebAuthn attestations and
+> assertion signatures over both a virtual FIDO2 HID device (`uhid`) and an
+> upgraded Touch ID-style browser extension bridge.
 > The approvals, encrypted vault, and Omarchy bar widget are implemented and
 > covered by tests.
 >
-> **Browser-native passkey prompts work through a virtual HID device.**
-> `passkeyd` presents a virtual FIDO2 HID authenticator
-> (Linux `uhid`), so Chrome’s and Firefox’s own passkey dialogs — including
-> “login with passkey” — find Linux Passkey like a security key and then ask
-> for your fingerprint. Setup needs a udev rule, `input` group membership, and
-> one logout/login. See
-> [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md).
+> **Two complementary browser paths:**
+> - **Virtual FIDO2 HID device (`uhid`):** Chrome and Firefox discover
+>   `passkeyd` natively like a hardware security key (`CTAP_SELECTION` `0x0B`
+>   fixed in 0.3.1 for Firefox) and prompt for your fingerprint via polkit.
+> - **Browser extension bridge:** Restored and upgraded in 0.3.1 so
+>   `isUserVerifyingPlatformAuthenticatorAvailable()` returns `true` and
+>   `authenticatorAttachment: "platform"` / default passkey prompts trigger
+>   your ThinkPad fingerprint reader directly like macOS Touch ID.
+>
+> See [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md).
 >
 > **Do not use Linux Passkey for accounts you depend on.** For production
 > passkeys today, use a hardware security key or your phone. Contributions
@@ -69,7 +73,8 @@ traffic from the service.
 | `passkeyd` service, encrypted vault, polkit approval | Working and tested |
 | Omarchy bar widget | Working; installed automatically when Omarchy is detected |
 | Installer, uninstaller, release packaging | Working |
-| Virtual HID authenticator (CTAP2 + U2F) | Native Chrome/Firefox passkey prompts work via `uhid`; no CTAP2 PIN or credential management |
+| Virtual HID authenticator (CTAP2 + U2F) | Native Chrome/Firefox security-key prompts via `uhid` (incl. `CTAP_SELECTION` `0x0B`); no CTAP2 PIN or credential management |
+| Platform-authenticator extension bridge | Restored in 0.3.1 for `isUserVerifyingPlatformAuthenticatorAvailable()` and `authenticatorAttachment: "platform"` Touch ID-style prompts |
 | CTAP 2.1 / WebAuthn attestation and assertion | WebAuthn create/get implemented over both transports |
 | TPM / hardware-backed keys | Not implemented; keys are software-protected |
 
@@ -110,8 +115,8 @@ Download the latest source bundle from
 then:
 
 ```bash
-tar -xzf linux-passkey-omarchy-0.3.0.tar.gz
-cd linux-passkey-omarchy-0.3.0
+tar -xzf linux-passkey-omarchy-0.3.1.tar.gz
+cd linux-passkey-omarchy-0.3.1
 
 sudo pacman -S --needed \
   base-devel cmake qt6-base qt6-declarative qt6-svg \
@@ -178,15 +183,19 @@ runs the Qt test suite offscreen.
 
 ## Browser passkey prompts
 
-No browser extension is needed. Chrome, Chromium, Brave, Edge, Vivaldi,
-Firefox, and LibreWolf discover Linux Passkey natively through the virtual
-HID device in their own passkey setup and “login with passkey” flows; the
-fingerprint prompt then comes from `passkeyd` via polkit. Setup installs a
-udev rule and adds your user to the `input` group — log out and back in (or
-reboot) once so browsers pick up the group. Verify with
-`linux-passkey-ctl ping` (`uhidAvailable`/`hidActive`). Upgrading from 0.2.x?
-Remove the old Linux Passkey extension from your browser; it is no longer
-used. See [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md).
+Browsers reach Linux Passkey through two complementary paths:
+
+- **Native virtual HID device (no extension):** Chrome, Chromium, Brave, Edge,
+  Vivaldi, Firefox, and LibreWolf discover the virtual security key over
+  `/dev/uhid` (`linux-passkey-setup` adds the udev rule and `input` group; log
+  out and back in once).
+- **Touch ID-style platform extension (recommended):** For websites that check
+  `isUserVerifyingPlatformAuthenticatorAvailable()`, require
+  `authenticatorAttachment: "platform"`, or trigger Chrome's Google Password
+  Manager / QR chooser, load the extension once from
+  `~/.local/share/linux-passkey/extensions/`.
+
+See [docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md).
 
 ## Using the app
 

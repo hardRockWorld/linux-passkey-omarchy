@@ -44,6 +44,39 @@ else
     -C "$ROOT_DIR" .
 fi
 
+echo "Creating the browser extension packages..."
+EXT_SRC="$ROOT_DIR/packages/browser-extension"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+
+for browser in chrome firefox; do
+  mkdir -p "$STAGE/$browser"
+  for file in background.js content.js injected.js; do
+    cp "$EXT_SRC/$file" "$STAGE/$browser/$file"
+  done
+done
+
+cp "$EXT_SRC/manifest.firefox.json" "$STAGE/firefox/manifest.json"
+python3 - "$EXT_SRC/manifest.json" "$STAGE/chrome/manifest.json" <<'PY'
+import json
+import sys
+
+source, destination = sys.argv[1], sys.argv[2]
+with open(source, encoding="utf-8") as handle:
+    manifest = json.load(handle)
+# The `key` is only needed to keep a stable ID for an unpacked extension. The
+# store assigns its own ID, so the upload package must not carry it.
+manifest.pop("key", None)
+with open(destination, "w", encoding="utf-8") as handle:
+    json.dump(manifest, handle, indent=2)
+    handle.write("\n")
+PY
+
+(cd "$STAGE/chrome" && python3 -m zipfile -c "$OUT_DIR/linux-passkey-chrome-$VERSION.zip" \
+  manifest.json background.js content.js injected.js)
+(cd "$STAGE/firefox" && python3 -m zipfile -c "$OUT_DIR/linux-passkey-firefox-$VERSION.zip" \
+  manifest.json background.js content.js injected.js)
+
 echo "Copying the native app binary..."
 cp "$BUILD_DIR/passkeys" "$OUT_DIR/passkeys-$VERSION-x86_64"
 strip --strip-unneeded "$OUT_DIR/passkeys-$VERSION-x86_64" 2>/dev/null || true

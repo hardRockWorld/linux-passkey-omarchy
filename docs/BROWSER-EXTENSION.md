@@ -1,13 +1,11 @@
 # Browser Integration
 
-Browsers reach Linux Passkey through a **virtual FIDO2 HID authenticator**:
-`passkeyd` creates a virtual USB HID device through Linux `uhid`
-(`packages/linux-passkey/uhid_authenticator.py`), and Chrome/Firefox discover
-it exactly like a hardware security key. Their native passkey prompts —
-passkey setup, “login with passkey”, authenticator selection — therefore call
-`passkeyd`, which asks for your fingerprint (or password) through the desktop
-polkit prompt. **No browser extension is needed**, and there is none in 0.3.0+
-(the 0.2.x extension was removed; see the upgrade note below).
+Browsers reach Linux Passkey through **two complementary paths**:
+
+1. **Virtual FIDO2 HID authenticator** (`packages/linux-passkey/uhid_authenticator.py` over `/dev/uhid`):
+   Chrome and Firefox discover it natively as a roaming USB security key (`1209:6c70`) without any extension.
+2. **Touch ID / Platform-authenticator browser extension** (`packages/browser-extension/` + `native_host.py`):
+   Routes `navigator.credentials.create/get`, `isUserVerifyingPlatformAuthenticatorAvailable()`, and `getClientCapabilities()` directly to `passkeyd`, so websites treat Linux Passkey like macOS Touch ID / Windows Hello — including `authenticatorAttachment: "platform"` requests and direct fingerprint prompts without Chrome's Google Password Manager / QR-code detour. Cross-platform requests, conditional mediation, and unknown-credential lookups fall back to the browser's native WebAuthn (and thus to the virtual HID device).
 
 ## How it works
 
@@ -58,27 +56,16 @@ off, and `LINUX_PASSKEY_HID_DEBUG=1` for per-packet debug logs in
 
 ## What to expect in each browser
 
-- **Chrome**: for passkey creation/sign-in Chrome may first show its
-  authenticator-selection dialog — pick the security-key option there, then
-  complete the fingerprint prompt. (Chrome treats the device as *roaming*,
-  i.e. security-key style.)
-- **Firefox**: native flows go straight to the device; no add-on is needed
-  for login or setup.
-- **Conditional mediation (autofill passkey suggestions)**: the browser
-  queries the device silently (`up=false`) to list accounts; picking the
-  account in the browser UI is the presence gesture that then triggers the
-  fingerprint prompt.
+- **Browser extension (recommended for Touch ID-style platform passkeys)**:
+  - **Chrome / Chromium / Brave / Edge / Vivaldi**: open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `~/.local/share/linux-passkey/extensions/chromium`.
+  - **Firefox / LibreWolf**: open `about:debugging` → **This Firefox** → **Load Temporary Add-on**, and select `~/.local/share/linux-passkey/extensions/firefox/manifest.json` (or sign the packaged `.xpi` via AMO for permanent install in standard Firefox).
+- **Virtual HID only (no extension)**:
+  - **Chrome**: for passkey creation/sign-in Chrome may show its authenticator-selection dialog — pick the security-key option there, then complete the fingerprint prompt.
+  - **Firefox**: native roaming/security-key flows go straight to the virtual device (`CTAP_SELECTION` `0x0B` is supported).
 
 ## Limitations
 
-- Requests pinned to `authenticatorAttachment: "platform"` will not use this
-  device (it is roaming, like a USB key). There is no extension shim any
-  more, so such requests fail in the browser. Most sites do not pin the
-  attachment.
-- `isUserVerifyingPlatformAuthenticatorAvailable()` returns `false` (no
-  platform authenticator). Sites that hide their passkey button based on
-  that check may not offer one on Linux — this affects every Linux setup
-  without a platform authenticator, not just Linux Passkey.
+- Without the browser extension, `isUserVerifyingPlatformAuthenticatorAvailable()` returns `false` and requests pinned to `authenticatorAttachment: "platform"` do not reach the virtual HID device (both Linux Chrome and Firefox treat USB HID as roaming-only). Load the browser extension for full Touch ID-style platform passkey support.
 - No CTAP2 PIN protocols or credential management.
 
 ## Upgrading from 0.2.x

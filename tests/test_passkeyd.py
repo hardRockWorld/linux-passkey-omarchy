@@ -224,6 +224,11 @@ class CreateTests(PasskeydTestBase):
     def test_reports_prf_enabled(self) -> None:
         response = self.daemon.handle_command(self.create_request())
         self.assertEqual(response["clientExtensionResults"].get("prf"), {"enabled": True})
+        from cryptography.hazmat.primitives import serialization
+
+        spki = passkeyd.b64u_decode(response["publicKeySpki"])
+        loaded = serialization.load_der_public_key(spki)
+        self.assertIsNotNone(loaded)
 
 
 @unittest.skipIf(hashes is None, "python-cryptography is required")
@@ -523,6 +528,44 @@ class CtapTests(PasskeydTestBase):
         )
         self.assertFalse(presence["ok"])
         self.assertEqual(presence["ctapStatus"], 0x27)
+
+    def test_require_uv_false_allows_discouraged_single_match_without_prompt(self) -> None:
+        created = self.daemon.handle_command(self.ctap_create_request())
+        self.assertTrue(created["ok"], created)
+
+        no_uv_daemon = passkeyd.PasskeyDaemon(
+            data_dir=self.base / "data1",
+            runtime_dir=self.base / "run-no-uv",
+            key=self.key,
+            verify_user=lambda reason: False,
+        )
+        self.assertTrue(no_uv_daemon.handle_command({"op": "set_require_uv", "value": False})["ok"])
+        req = self.ctap_get_request([created["credentialId"]], up=True)
+        req["options"]["uv"] = False
+        # prepare_ctap_get sets userVerification from options.uv, so pass discouraged
+        res = no_uv_daemon.handle_command(
+            {
+                "op": "webauthn_get",
+                "origin": "https://example.com",
+                "rpId": "example.com",
+                "challenge": b64u(b"challenge-for-get"),
+                "allowCredentialIds": [created["credentialId"]],
+                "userVerification": "discouraged",
+                "timeout": 5000,
+            }
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertFalse(
+            passkeyd.b64u_decode(res["authenticatorData"])[32] & passkeyd.FLAG_UV
+        )
+
+    def test_ctap_hmac_secret_sets_extension_flag_in_auth_data(self) -> None:
+        req = self.ctap_create_request()
+        req["extensions"] = {"hmac-secret": {}}
+        created = self.daemon.handle_command(req)
+        self.assertTrue(created["ok"], created)
+        auth_data = passkeyd.b64u_decode(created["authenticatorData"])
+        self.assertTrue(auth_data[32] & passkeyd.FLAG_ED)
 
 
 @unittest.skipIf(hashes is None, "python-cryptography is required")

@@ -64,6 +64,8 @@ class FakeDaemon:
                 "authenticatorData": uhid.b64u_encode(b"A" * 37),
                 "signature": uhid.b64u_encode(b"S" * 71),
                 "userHandle": uhid.b64u_encode(b"user-handle"),
+                "username": "alice",
+                "displayName": "Alice",
                 "matchCount": 1,
                 "credentialIds": [uhid.b64u_encode(b"C" * 32)],
             }
@@ -255,7 +257,21 @@ class CoreProtocolTests(unittest.TestCase):
         self.assertEqual(response[1], {"id": b"C" * 32, "type": "public-key"})
         self.assertEqual(response[2], b"A" * 37)
         self.assertEqual(response[3], b"S" * 71)
-        self.assertEqual(response[4], {"id": b"user-handle"})
+        self.assertEqual(response[4], {"id": b"user-handle", "name": "alice", "displayName": "Alice"})
+
+    def test_selection_command_returns_ok(self) -> None:
+        body = self.harness.transact_cbor(bytes([uhid.CTAP_SELECTION]))
+        self.assertEqual(body, bytes([uhid.CTAP_OK]))
+
+    def test_init_capabilities_advertise_cbor_without_lock(self) -> None:
+        self.harness.sent.clear()
+        for packet in uhid.fragment(
+            uhid.BROADCAST_CID, uhid.CTAPHID_INIT, b"\x01\x02\x03\x04\x05\x06\x07\x08"
+        ):
+            self.harness.core.handle_report(packet)
+        _, _, payload = collect_payload(self.harness.sent)
+        self.assertEqual(payload[16], uhid.CAP_WINK | uhid.CAP_CBOR)
+        self.assertEqual(uhid.CAP_CBOR, 0x04)
 
     def test_reset_is_refused(self) -> None:
         body = self.harness.transact_cbor(bytes([uhid.CTAP_RESET]))

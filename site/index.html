@@ -31,7 +31,7 @@
   <div class="preview-banner">
     <div class="wrap">
       <strong>Developer preview.</strong>
-      <span>The desktop app and approval flow work today. Browsers find Linux Passkey natively as a virtual security key, and page-level WebAuthn works too.</span>
+      <span>The desktop app and approval flow work today. Browsers connect via the fixed virtual HID device and a Touch ID-style platform passkey extension.</span>
       <a href="#status">What works?</a>
     </div>
   </div>
@@ -64,8 +64,8 @@
           password or fingerprint — no phone, hardware key, or cloud account required.
         </p>
         <div class="actions">
-          <a class="button primary" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.3.0/linux-passkey-omarchy-0.3.0.tar.gz">
-            Download 0.3.0
+          <a class="button primary" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.3.1/linux-passkey-omarchy-0.3.1.tar.gz">
+            Download 0.3.1
           </a>
           <a class="button" href="https://github.com/hardRockWorld/linux-passkey-omarchy">View on GitHub</a>
         </div>
@@ -139,8 +139,8 @@
           <span class="icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c2.2 2.4 3.3 5.4 3.3 9S14.2 18.6 12 21c-2.2-2.4-3.3-5.4-3.3-9S9.8 5.4 12 3z"/></svg>
           </span>
-          <h3>Browser bridge <span class="tag">Experimental</span></h3>
-          <p>Chrome, Chromium, Brave, Edge, Vivaldi, Firefox, and LibreWolf discover the virtual HID device in their native passkey prompts. No browser extension is needed.</p>
+          <h3>Browser bridge <span class="tag">Hybrid</span></h3>
+          <p>Works in Chrome and Firefox via both a native virtual FIDO2 HID device and a Touch ID-style browser extension for platform passkey prompts.</p>
         </article>
       </div>
     </section>
@@ -151,8 +151,9 @@
         <h2>A working desktop preview, not a finished authenticator.</h2>
         <p>
           Linux Passkey is a developer preview. The desktop app, vault, approval flow,
-          installer, and Omarchy widget work. Browsers reach it natively through a
-          virtual HID authenticator, with fingerprint approval in the desktop prompt.
+          installer, and Omarchy widget work. Browsers reach it through both a
+          virtual HID authenticator and the Touch ID-style platform extension bridge,
+          with fingerprint approval in the desktop prompt.
         </p>
       </div>
 
@@ -175,9 +176,9 @@
           <h3>Still experimental</h3>
           <ul>
             <li>Virtual HID device needs the udev rule + input group and one logout/login</li>
-            <li>Platform-only WebAuthn requests are not served (device is roaming-style)</li>
-            <li>No TPM or hardware-backed key storage</li>
-            <li>No CTAP2 PIN protocols or credential management</li>
+            <li>Platform-only Touch ID-style prompts require loading the browser extension once</li>
+            <li>Firefox requires a temporary add-on or AMO-signed XPI for the extension bridge</li>
+            <li>No TPM, hardware-backed key storage, CTAP2 PIN, or credential management</li>
           </ul>
         </article>
       </div>
@@ -221,8 +222,8 @@
           </div>
           <p>The installer builds the app and configures the per-user pieces.</p>
           <div class="code-block">
-            <pre><code>tar -xzf linux-passkey-omarchy-0.3.0.tar.gz
-cd linux-passkey-omarchy-0.3.0
+            <pre><code>tar -xzf linux-passkey-omarchy-0.3.1.tar.gz
+cd linux-passkey-omarchy-0.3.1
 bash packages/install-omarchy.sh</code></pre>
             <button class="copy-btn" type="button" aria-label="Copy install command">Copy</button>
           </div>
@@ -246,13 +247,14 @@ systemctl --user status passkeyd.service</code></pre>
         <h3>Prefer a package?</h3>
         <p>Install the prebuilt Arch package, then run the per-user setup once.</p>
         <div class="code-block">
-          <pre><code>sudo pacman -U linux-passkey-omarchy-0.3.0-1-x86_64.pkg.tar.zst
+          <pre><code>sudo pacman -U linux-passkey-omarchy-0.3.1-1-x86_64.pkg.tar.zst
 linux-passkey-setup</code></pre>
           <button class="copy-btn" type="button" aria-label="Copy package command">Copy</button>
         </div>
         <p class="small">
           A polkit authentication agent is required for approval. Omarchy ships one; on plain
-          Arch install one for your desktop. No browser extension is needed — see the
+          Arch install one for your desktop. Load the browser extension once for Touch ID-style
+          platform passkeys — see the
           <a href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/BROWSER-EXTENSION.md">browser integration guide</a>.
         </p>
       </div>
@@ -261,39 +263,57 @@ linux-passkey-setup</code></pre>
     <section class="section wrap" id="downloads">
       <div class="section-head">
         <p class="kicker">Downloads</p>
-        <h2>Get Linux Passkey 0.3.0.</h2>
+        <h2>Get Linux Passkey 0.3.1.</h2>
         <p>
-          Source bundle and prebuilt Arch package. Every asset is
+          Source bundle, prebuilt Arch package, and browser extensions. Every asset is
           listed with SHA-256 checksums on the release page.
         </p>
       </div>
 
       <div class="download-grid">
-        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.3.0/linux-passkey-omarchy-0.3.0.tar.gz">
+        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.3.1/linux-passkey-omarchy-0.3.1.tar.gz">
           <span class="download-label">Recommended</span>
           <div class="download-top">
             <h3>Source bundle</h3>
             <span class="download-arrow" aria-hidden="true">↗</span>
           </div>
-          <p>Full source, installer, daemon, and documentation.</p>
-          <span class="download-file">linux-passkey-omarchy-0.3.0.tar.gz · 362 KB</span>
+          <p>Full source, installer, daemon, extensions, and documentation.</p>
+          <span class="download-file">linux-passkey-omarchy-0.3.1.tar.gz</span>
         </a>
 
-        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.3.0/linux-passkey-omarchy-0.3.0-1-x86_64.pkg.tar.zst">
+        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.3.1/linux-passkey-omarchy-0.3.1-1-x86_64.pkg.tar.zst">
           <span class="download-label">Arch package</span>
           <div class="download-top">
             <h3>Prebuilt x86_64 package</h3>
             <span class="download-arrow" aria-hidden="true">↗</span>
           </div>
           <p>Install with <code>pacman -U</code>, then run <code>linux-passkey-setup</code>.</p>
-          <span class="download-file">linux-passkey-omarchy-0.3.0-1-x86_64.pkg.tar.zst · 135 KB</span>
+          <span class="download-file">linux-passkey-omarchy-0.3.1-1-x86_64.pkg.tar.zst</span>
         </a>
 
-        
-              </div>
+        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.3.1/linux-passkey-chrome-0.3.1.zip">
+          <span class="download-label">Browser extension</span>
+          <div class="download-top">
+            <h3>Chromium family</h3>
+            <span class="download-arrow" aria-hidden="true">↗</span>
+          </div>
+          <p>Chrome, Chromium, Brave, Edge, and Vivaldi. Enables Touch ID-style platform passkeys alongside native HID.</p>
+          <span class="download-file">linux-passkey-chrome-0.3.1.zip</span>
+        </a>
+
+        <a class="download-card" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/download/v0.3.1/linux-passkey-firefox-0.3.1.zip">
+          <span class="download-label">Browser extension</span>
+          <div class="download-top">
+            <h3>Firefox and LibreWolf</h3>
+            <span class="download-arrow" aria-hidden="true">↗</span>
+          </div>
+          <p>Enables Touch ID-style platform passkeys (load temporarily or sign via AMO); native HID also works without it.</p>
+          <span class="download-file">linux-passkey-firefox-0.3.1.zip</span>
+        </a>
+      </div>
 
       <p class="release-link">
-        <a class="inline-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/tag/v0.3.0">Release notes, checksums, and every asset →</a>
+        <a class="inline-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/releases/tag/v0.3.1">Release notes, checksums, and every asset →</a>
       </p>
     </section>
 
@@ -353,7 +373,7 @@ omarchy bar put local.passkey --section right</code></pre>
           <span aria-hidden="true">↗</span>
         </a>
         <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/BROWSER-EXTENSION.md">
-          <span><strong>Browser integration</strong><small>Virtual HID device, setup, and limits</small></span>
+          <span><strong>Browser integration</strong><small>Virtual HID device, Touch ID extension, and limits</small></span>
           <span aria-hidden="true">↗</span>
         </a>
         <a class="doc-link" href="https://github.com/hardRockWorld/linux-passkey-omarchy/blob/main/docs/TROUBLESHOOTING.md">

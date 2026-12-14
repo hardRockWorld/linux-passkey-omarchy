@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] — 2026-12-14
+
+Fix Firefox virtual HID discovery and restore the Touch ID-style platform
+passkey browser extension alongside the virtual HID authenticator.
+
+### Fixed
+
+- Virtual HID authenticator (`uhid_authenticator.py`): implement CTAP 2.1
+  `authenticatorSelection` (`0x0B`), which Firefox (`authenticator-rs`)
+  requires before `MakeCredential` / `GetAssertion`; clean up
+  `CTAPHID_INIT` capability flags (`CAP_CBOR = 0x04`); speed up
+  `CTAPHID_KEEPALIVE` to `0.15s`; and include `name` / `displayName` in
+  `GetAssertion` `user` entities.
+- `passkeyd`: encode `publicKeySpki` (DER `SubjectPublicKeyInfo`) for
+  `AuthenticatorAttestationResponse.getPublicKey()`, include `hmac-secret`
+  extension bytes (`FLAG_ED`) in CTAP2 `authenticatorData`, return `username` /
+  `displayName` on assertions, and enforce `requireVerificationAlways` during
+  sign-in.
+
+### Added
+
+- Restored and upgraded `packages/browser-extension/` and `native_host.py`
+  so Chrome and Firefox report `isUserVerifyingPlatformAuthenticatorAvailable()`
+  as `true`, update `PublicKeyCredential.getClientCapabilities()`, and handle
+  `authenticatorAttachment: "platform"` and default passkey prompts directly
+  with your fingerprint reader — falling back to native WebAuthn / virtual
+  HID for `cross-platform` requests, conditional mediation, and unknown
+  credentials.
+- Release packaging (`scripts/package-release.sh`) again builds
+  `linux-passkey-chrome-0.3.1.zip` and `linux-passkey-firefox-0.3.1.zip`.
+
 ## [0.3.0] — 2026-12-14
 
 The browser extension is gone; the virtual HID authenticator is the only

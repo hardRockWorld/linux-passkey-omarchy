@@ -50,7 +50,7 @@ try:
 except ImportError:  # pragma: no cover - non-Unix fallback
     pwd = None  # type: ignore[assignment]
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "linux-passkey"
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "linux-passkey"
@@ -358,6 +358,15 @@ def _cose_public_key(key: Any, alg: str) -> dict[int, Any]:
 
 def _cose_public_key_bytes(key: Any, alg: str) -> bytes:
     return cbor_encode(_cose_public_key(key, alg))
+
+
+def _spki_public_key_bytes(key: Any) -> bytes:
+    from cryptography.hazmat.primitives import serialization
+
+    return key.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
 
 
 def _sign(key: Any, alg: str, data: bytes) -> bytes:
@@ -1300,34 +1309,43 @@ class PasskeyDaemon:
         if not matches:
             return {"ok": False, "fallback": True, "error": "No matching local passkey"}
 
-        accounts = [
-            {
-                "id": credential["id"],
-                "username": credential.get("username", ""),
-                "displayName": credential.get("displayName", ""),
-            }
-            for credential in matches
-        ]
-        pending = {
-            "requestId": prepared["requestId"] or b64u_encode(os.urandom(12)),
-            "kind": "get",
-            "rpId": prepared["rpId"],
-            "rpName": matches[0].get("rpName", prepared["rpId"]),
-            "username": matches[0].get("username", ""),
-            "origin": prepared["origin"],
-            "accounts": accounts,
-            "startedAt": time.time(),
-        }
-        decision = self._request_approval(pending, prepared["timeout"])
-        if not decision.get("approved"):
-            return {"ok": False, "error": "NotAllowedError"}
-
-        chosen_id = str(decision.get("accountId") or "")
-        chosen = next(
-            (credential for credential in matches if credential["id"] == chosen_id),
-            matches[0],
+        needs_approval = (
+            bool(self._vault.get("requireVerificationAlways", True))
+            or prepared.get("userVerification") != "discouraged"
+            or len(matches) > 1
         )
-        return self.make_assertion(prepared, chosen["id"])
+        user_verified = False
+        if needs_approval:
+            accounts = [
+                {
+                    "id": credential["id"],
+                    "username": credential.get("username", ""),
+                    "displayName": credential.get("displayName", ""),
+                }
+                for credential in matches
+            ]
+            pending = {
+                "requestId": prepared["requestId"] or b64u_encode(os.urandom(12)),
+                "kind": "get",
+                "rpId": prepared["rpId"],
+                "rpName": matches[0].get("rpName", prepared["rpId"]),
+                "username": matches[0].get("username", ""),
+                "origin": prepared["origin"],
+                "accounts": accounts,
+                "startedAt": time.time(),
+            }
+            decision = self._request_approval(pending, prepared["timeout"])
+            if not decision.get("approved"):
+                return {"ok": False, "error": "NotAllowedError"}
+            user_verified = True
+            chosen_id = str(decision.get("accountId") or "")
+            chosen = next(
+                (credential for credential in matches if credential["id"] == chosen_id),
+                matches[0],
+            )
+        else:
+            chosen = matches[0]
+        return self.make_assertion(prepared, chosen["id"], user_verified=user_verified)
 
     # -- CTAP2 (virtual HID authenticator) -------------------------------
     #
@@ -1488,33 +1506,39 @@ class PasskeyDaemon:
         chosen = matches[0]
         user_verified = False
         if prepared["up"]:
-            accounts = [
-                {
-                    "id": credential["id"],
-                    "username": credential.get("username", ""),
-                    "displayName": credential.get("displayName", ""),
-                }
-                for credential in matches
-            ]
-            pending = {
-                "requestId": prepared["requestId"] or b64u_encode(os.urandom(12)),
-                "kind": "get",
-                "rpId": prepared["rpId"],
-                "rpName": matches[0].get("rpName", prepared["rpId"]),
-                "username": matches[0].get("username", ""),
-                "origin": "",
-                "accounts": accounts,
-                "startedAt": time.time(),
-            }
-            decision = self._request_approval(pending, prepared["timeout"])
-            if not decision.get("approved"):
-                return {"ok": False, "ctapStatus": 0x27, "error": "OperationDenied"}
-            user_verified = True
-            chosen_id = str(decision.get("accountId") or "")
-            chosen = next(
-                (credential for credential in matches if credential["id"] == chosen_id),
-                matches[0],
+            needs_approval = (
+                bool(self._vault.get("requireVerificationAlways", True))
+                or prepared.get("userVerification") != "discouraged"
+                or len(matches) > 1
             )
+            if needs_approval:
+                accounts = [
+                    {
+                        "id": credential["id"],
+                        "username": credential.get("username", ""),
+                        "displayName": credential.get("displayName", ""),
+                    }
+                    for credential in matches
+                ]
+                pending = {
+                    "requestId": prepared["requestId"] or b64u_encode(os.urandom(12)),
+                    "kind": "get",
+                    "rpId": prepared["rpId"],
+                    "rpName": matches[0].get("rpName", prepared["rpId"]),
+                    "username": matches[0].get("username", ""),
+                    "origin": "",
+                    "accounts": accounts,
+                    "startedAt": time.time(),
+                }
+                decision = self._request_approval(pending, prepared["timeout"])
+                if not decision.get("approved"):
+                    return {"ok": False, "ctapStatus": 0x27, "error": "OperationDenied"}
+                user_verified = True
+                chosen_id = str(decision.get("accountId") or "")
+                chosen = next(
+                    (credential for credential in matches if credential["id"] == chosen_id),
+                    matches[0],
+                )
 
         result = self.make_assertion(
             prepared,
@@ -1611,7 +1635,7 @@ class PasskeyDaemon:
         with self._lock:
             self._vault.setdefault("credentials", []).insert(0, record)
             self._vault["recent"] = (
-                [{"rpId": record["rpId"], "action": "Created", "time": time.strftime("%H:%M")}]
+                [{"rpId": "Security key", "action": "Created", "time": time.strftime("%H:%M")}]
                 + self._vault.get("recent", [])
             )[:8]
             self._save_vault()
@@ -1730,11 +1754,17 @@ class PasskeyDaemon:
         if not user_verified:
             flags &= ~FLAG_UV
 
+        auth_extensions: dict[str, Any] | None = None
+        if prepared.get("clientDataHash") and "hmac-secret" in prepared.get("extensions", {}):
+            auth_extensions = {"hmac-secret": True}
+            flags |= FLAG_ED
+
         auth_data = _auth_data(
             prepared["rpId"],
             flags,
             0,
             attested=(credential_id, cose),
+            extensions=auth_extensions,
         )
         fmt = (
             "packed"
@@ -1801,6 +1831,7 @@ class PasskeyDaemon:
             "attestationObject": b64u_encode(attestation),
             "authenticatorData": b64u_encode(auth_data),
             "publicKey": b64u_encode(cose),
+            "publicKeySpki": b64u_encode(_spki_public_key_bytes(key)),
             "publicKeyAlgorithm": prepared["coseAlg"],
             "transports": ["internal"],
             "userHandle": b64u_encode(prepared["userId"]),
@@ -1953,6 +1984,8 @@ class PasskeyDaemon:
             "authenticatorData": b64u_encode(auth_data),
             "signature": b64u_encode(signature),
             "userHandle": record.get("userHandle") or "",
+            "username": record.get("username") or "",
+            "displayName": record.get("displayName") or "",
             "clientExtensionResults": client_extensions,
             "userVerified": user_verified,
             "signCount": sign_count,

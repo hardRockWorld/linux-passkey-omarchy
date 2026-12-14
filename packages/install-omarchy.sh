@@ -20,10 +20,9 @@ Options:
   --skip-build    Use the existing build/ directory
   -h, --help      Show this help
 
-Run without sudo. The installer puts the app, daemon, CLI and Omarchy widget
-in your home directory, then enables the passkeyd user service. Browsers
-discover Linux Passkey natively through its virtual HID device; no browser
-extension is needed.
+Run without sudo. The installer puts the app, daemon, CLI, native messaging
+host, browser extension, and Omarchy widget in your home directory, then
+enables the passkeyd user service.
 EOF
 }
 
@@ -66,10 +65,22 @@ install -d -m 0755 "$PREFIX/share/linux-passkey/modules-load.d"
 install -m 0644 "$ROOT_DIR/packaging/modules-load.d/linux-passkey.conf" \
   "$PREFIX/share/linux-passkey/modules-load.d/linux-passkey.conf"
 install -m 0755 "$ROOT_DIR/packages/linux-passkey/linux-passkey-ctl" "$PREFIX/bin/linux-passkey-ctl"
+install -m 0755 "$ROOT_DIR/packages/linux-passkey/native_host.py" "$PREFIX/bin/linux-passkey-native-host"
 install -m 0755 "$ROOT_DIR/packages/linux-passkey-setup" "$PREFIX/bin/linux-passkey-setup"
 install -m 0755 "$ROOT_DIR/packages/uninstall-omarchy.sh" "$PREFIX/bin/linux-passkey-uninstall"
 
 echo "Installing support files..."
+install -d -m 0755 "$PREFIX/share/linux-passkey/browser-extension"
+install -m 0644 "$ROOT_DIR/packages/browser-extension/manifest.json" \
+  "$PREFIX/share/linux-passkey/browser-extension/manifest.json"
+install -m 0644 "$ROOT_DIR/packages/browser-extension/manifest.firefox.json" \
+  "$PREFIX/share/linux-passkey/browser-extension/manifest.firefox.json"
+install -m 0644 "$ROOT_DIR/packages/browser-extension/background.js" \
+  "$PREFIX/share/linux-passkey/browser-extension/background.js"
+install -m 0644 "$ROOT_DIR/packages/browser-extension/content.js" \
+  "$PREFIX/share/linux-passkey/browser-extension/content.js"
+install -m 0644 "$ROOT_DIR/packages/browser-extension/injected.js" \
+  "$PREFIX/share/linux-passkey/browser-extension/injected.js"
 install -d -m 0755 "$PREFIX/share/linux-passkey/omarchy-shell-plugin/local.passkey/i18n"
 install -m 0644 "$ROOT_DIR/packages/omarchy-shell-plugin/local.passkey/manifest.json" \
   "$PREFIX/share/linux-passkey/omarchy-shell-plugin/local.passkey/manifest.json"
@@ -78,17 +89,6 @@ install -m 0644 "$ROOT_DIR/packages/omarchy-shell-plugin/local.passkey/BarWidget
 install -m 0644 "$ROOT_DIR/packages/omarchy-shell-plugin/local.passkey/i18n/en.json" \
   "$PREFIX/share/linux-passkey/omarchy-shell-plugin/local.passkey/i18n/en.json"
 
-# Clean up leftovers from the 0.2.x browser extension (removed in 0.3.0).
-if [ -e "$PREFIX/share/linux-passkey/browser-extension" ] \
-  || [ -e "$HOME/.local/share/linux-passkey/extensions" ] \
-  || [ -e "$PREFIX/bin/linux-passkey-native-host" ]; then
-  echo "Removing legacy browser extension files from 0.2.x..."
-  rm -rf "$PREFIX/share/linux-passkey/browser-extension" \
-    "$HOME/.local/share/linux-passkey/extensions"
-  rm -f "$PREFIX/bin/linux-passkey-native-host" \
-    "$PREFIX/share/linux-passkey/native_host.py"
-fi
-
 echo "Registering per-user integration..."
 LINUX_PASSKEY_BINDIR="$PREFIX/bin" LINUX_PASSKEY_SHARE_DIR="$PREFIX/share/linux-passkey" \
   "$PREFIX/bin/linux-passkey-setup"
@@ -96,12 +96,10 @@ LINUX_PASSKEY_BINDIR="$PREFIX/bin" LINUX_PASSKEY_SHARE_DIR="$PREFIX/share/linux-
 cat <<EOF
 
 Done. The Passkeys app is in $PREFIX/bin/passkeys.
-No browser extension is needed: browsers discover Linux Passkey natively as
-a virtual security key (virtual FIDO2 HID device). Setup installs a udev
-rule and adds your user to the input group for that; log out and back in (or
-reboot) once so the group membership applies to your desktop session and
-browsers. If you installed Linux Passkey 0.2.x, remove the old browser
-extension from Chrome/Firefox — it is no longer used.
+Native HID: browsers discover Linux Passkey as a virtual security key (log
+out and back in once if you were just added to the input group).
+Touch ID-style platform passkeys: load the browser extension once in Chrome
+or Firefox from ~/.local/share/linux-passkey/extensions/.
 
 Check the service with:
   linux-passkey-ctl status

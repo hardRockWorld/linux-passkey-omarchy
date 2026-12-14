@@ -35,8 +35,8 @@ Download `linux-passkey-omarchy-<version>.tar.gz` from
 [Releases](https://github.com/hardRockWorld/linux-passkey-omarchy/releases).
 
 ```bash
-tar -xzf linux-passkey-omarchy-0.3.0.tar.gz
-cd linux-passkey-omarchy-0.3.0
+tar -xzf linux-passkey-omarchy-0.3.1.tar.gz
+cd linux-passkey-omarchy-0.3.1
 bash packages/install-omarchy.sh
 ```
 
