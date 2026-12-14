@@ -514,6 +514,16 @@ class AuthenticatorCore:
             self._start_operation(cid, payload, kind="u2f")
             return
         if command == CTAPHID_CBOR:
+            # GetInfo/Selection are fast and side-effect free. Answer them
+            # synchronously even while another operation is waiting for the
+            # user, so a second browser (or a re-probe) still recognises the
+            # device instead of getting CTAPHID_ERR_CHANNEL_BUSY.
+            if payload and payload[0] in (CTAP_GET_INFO, CTAP_SELECTION):
+                op_id = f"hid-sync-{self._op_counter}-{secrets.token_hex(4)}"
+                self._send_message(
+                    cid, CTAPHID_CBOR, self._handle_cbor(cid, payload, op_id)
+                )
+                return
             self._start_operation(cid, payload)
             return
         self._send_error(cid, HID_ERR_INVALID_CMD)

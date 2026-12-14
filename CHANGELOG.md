@@ -4,6 +4,64 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-12-14
+
+Remove the browser extension permanently and make the native virtual HID path
+the only browser integration.
+
+### Why
+
+The 0.2.x/0.3.1 extension overrode `navigator.credentials` on every https page
+with a content script. When its native messaging host was missing or out of
+sync (the normal state after upgrading), the browser never reached its own
+passkey dialog: sites showed "no device available" or hung, the extension
+showed its own errors, and neither browser fell back to the — working —
+virtual HID device. A stale unpacked copy in Chrome (`chrome://extensions`)
+kept doing this even after the files were deleted from disk. Native HID alone
+handles what browsers need, including resident keys and usernameless login
+(GitHub's "Continue with passkey"), so the shim is gone for good.
+
+### Removed
+
+- `packages/browser-extension/` and the `native_host.py` native messaging
+  host, plus all installer/setup/PKGBUILD/release-packaging support and the
+  Chrome/Firefox extension zips in release assets.
+
+### Fixed
+
+- `passkeyd`: a new approval request now supersedes a stale pending one
+  instead of waiting behind it for the full timeout. A browser that closed
+  its dialog without sending `CTAPHID_CANCEL` (or a second browser) no longer
+  causes a hang or "device busy".
+- `uhid_authenticator.py`: `authenticatorGetInfo` and
+  `authenticatorSelection` are answered synchronously even while another
+  operation is waiting for the user, so a second browser can still discover
+  the device instead of getting `CTAPHID_ERR_CHANNEL_BUSY`.
+- Installer/setup/uninstaller now delete extension files, the native host,
+  and native-messaging manifests from older releases (including 0.3.1), and
+  print how to remove the dead extension entry from
+  `chrome://extensions` / `about:addons`.
+
+### Verified
+
+- Chrome 159 and Firefox 162 (clean profiles, no extension) complete
+  resident-key passkey creation and usernameless `navigator.credentials.get()`
+  against the virtual HID device, and GitHub's "Continue with passkey" button
+  reaches the device (`GetAssertion` for `github.com`).
+- 53 unit tests, `bin/test`, and the Qt test suite pass.
+
+### Known limitations
+
+- Requests pinned to `authenticatorAttachment: "platform"` are not served
+  (the device is roaming-style); there is no extension shim any more.
+- `isUserVerifyingPlatformAuthenticatorAvailable()` returns `false`, as on
+  any Linux setup without a platform authenticator.
+
+### Upgrading from 0.2.x/0.3.1
+
+Install 0.4.0, run `linux-passkey-setup` once, log out/in, and remove the
+old Linux Passkey extension entry if Chrome/Firefox still lists it.
+
 ## [0.3.1] — 2026-12-14
 
 Fix Firefox virtual HID discovery and restore the Touch ID-style platform

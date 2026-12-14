@@ -10,8 +10,9 @@ passkeyd user service, and sets up permissions for the virtual HID
 authenticator (udev rule + input group; one admin prompt). After setup, log
 out and back in (or reboot) once so browsers pick up the input group and can
 discover Linux Passkey in their native passkey prompts. No browser extension
-is needed; if you installed 0.2.x, remove the old Linux Passkey extension
-from Chrome/Firefox.
+is needed; if you installed an older release, remove the old Linux Passkey
+extension from Chrome/Firefox (setup deletes its files, but the browser may
+still list the dead entry).
 
 This release is a developer preview. Read the warning in:
   /usr/share/doc/linux-passkey-omarchy/README.md

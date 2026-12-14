@@ -50,7 +50,7 @@ try:
 except ImportError:  # pragma: no cover - non-Unix fallback
     pwd = None  # type: ignore[assignment]
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "linux-passkey"
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "linux-passkey"
@@ -958,7 +958,17 @@ class PasskeyDaemon:
         return f"Sign in to {rp_id} with a passkey"
 
     def _request_approval(self, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-        with self._approval_lock:
+        if not self._approval_lock.acquire(blocking=False):
+            # A previous request is still waiting for approval — usually
+            # because its browser dialog was closed without a CTAPHID_CANCEL,
+            # or because a second browser asked while the first prompt was
+            # still open. Deny the stale request and take over instead of
+            # making the new one wait behind it (which browsers show as a
+            # hang or "device busy").
+            self._cancel_pending()
+            if not self._approval_lock.acquire(timeout=5.0):
+                return {"approved": False, "error": "busy"}
+        try:
             with self._lock:
                 self._pending = payload
                 self._pending_result = None
@@ -975,6 +985,8 @@ class PasskeyDaemon:
                 return {"approved": False, "error": "timeout"}
 
             return self._pending_result or {"approved": False}
+        finally:
+            self._approval_lock.release()
 
     def _start_verification(self) -> None:
         with self._lock:

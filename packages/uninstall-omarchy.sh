@@ -54,14 +54,15 @@ rm -f "$PREFIX/share/applications/passkeys.desktop"
 rm -f "$PREFIX/share/icons/hicolor/scalable/apps/passkeys.svg"
 rm -rf "$PREFIX/share/licenses/passkeys"
 rm -rf "$PREFIX/share/linux-passkey/omarchy-shell-plugin"
-rmdir "$PREFIX/share/linux-passkey" 2>/dev/null || true
 
-echo "Removing browser extension and native messaging host..."
-rm -rf "$HOME/.local/share/linux-passkey/extensions"
+echo "Removing leftovers from older browser extension installs..."
+rm -rf "$HOME/.local/share/linux-passkey/extensions" \
+  "$PREFIX/share/linux-passkey/browser-extension"
 rm -f "$BINDIR/linux-passkey-native-host" "$PREFIX/share/linux-passkey/native_host.py"
-rm -rf "$PREFIX/share/linux-passkey/browser-extension"
 for dir in \
   "$HOME/.config/google-chrome/NativeMessagingHosts" \
+  "$HOME/.config/google-chrome-beta/NativeMessagingHosts" \
+  "$HOME/.config/google-chrome-unstable/NativeMessagingHosts" \
   "$HOME/.config/chromium/NativeMessagingHosts" \
   "$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts" \
   "$HOME/.config/microsoft-edge/NativeMessagingHosts" \
@@ -72,7 +73,8 @@ for dir in \
 do
   rm -f "$dir/org.linuxpasskey.host.json"
 done
-note "Also remove the Linux Passkey extension from Chrome/Firefox if you loaded it."
+note "Also remove the old Linux Passkey extension from Chrome/Firefox if it is still listed."
+rmdir "$PREFIX/share/linux-passkey" 2>/dev/null || true
 
 if [ "$PURGE" -eq 1 ]; then
   echo "Purging the encrypted vault and key..."

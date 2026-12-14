@@ -4,21 +4,18 @@ set -euo pipefail
 # Linux Passkey — per-user integration for a source install or Arch package.
 #
 # This script does not need root (except one optional admin prompt for the
-# virtual HID device permissions). It installs the browser extension files,
-# registers the native messaging host, installs the Omarchy bar widget,
-# enables the passkeyd user service, and sets up HID permissions.
+# virtual HID device permissions). It removes leftovers from the old browser
+# extension, installs the Omarchy bar widget, enables the passkeyd user
+# service, and sets up HID permissions. Browsers discover Linux Passkey
+# natively through the virtual HID device; no extension is needed.
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BINDIR="${LINUX_PASSKEY_BINDIR:-$SELF_DIR}"
 PREFIX="$(cd "$BINDIR/.." && pwd)"
 SHARE="${LINUX_PASSKEY_SHARE_DIR:-$PREFIX/share/linux-passkey}"
 
-EXT_SRC="$SHARE/browser-extension"
 PLUGIN_SRC="$SHARE/omarchy-shell-plugin/local.passkey"
-NATIVE_HOST="$BINDIR/linux-passkey-native-host"
-
-CHROMIUM_EXT_ID="jdfojcmjpjgijldjgejfdjopdlmodcod"
-FIREFOX_EXT_ID="passkey@linuxpasskey.local"
+LEGACY_EXT_BASE="$HOME/.local/share/linux-passkey/extensions"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 note() { printf '  %s\n' "$*"; }
@@ -115,65 +112,38 @@ ensure_uhid_access() {
 
 ensure_uhid_access
 
-if [ -x "$NATIVE_HOST" ] && [ -d "$EXT_SRC" ]; then
-  echo "Installing browser extension files (Touch ID-style platform passkey shim)..."
-  EXT_BASE="$HOME/.local/share/linux-passkey/extensions"
-  install -d -m 0755 "$EXT_BASE/chromium" "$EXT_BASE/firefox"
-  for file in background.js content.js injected.js; do
-    install -m 0644 "$EXT_SRC/$file" "$EXT_BASE/chromium/$file"
-    install -m 0644 "$EXT_SRC/$file" "$EXT_BASE/firefox/$file"
-  done
-  install -m 0644 "$EXT_SRC/manifest.json" "$EXT_BASE/chromium/manifest.json"
-  install -m 0644 "$EXT_SRC/manifest.firefox.json" "$EXT_BASE/firefox/manifest.json"
-  note "Chromium-family: $EXT_BASE/chromium"
-  note "Firefox-family:  $EXT_BASE/firefox"
-
-  echo "Registering the native messaging host..."
-  CHROMIUM_DIRS=(
-    "$HOME/.config/google-chrome/NativeMessagingHosts"
-    "$HOME/.config/chromium/NativeMessagingHosts"
-    "$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts"
-    "$HOME/.config/microsoft-edge/NativeMessagingHosts"
-    "$HOME/.config/microsoft-edge-dev/NativeMessagingHosts"
-    "$HOME/.config/vivaldi/NativeMessagingHosts"
-  )
-  for dir in "${CHROMIUM_DIRS[@]}"; do
-    install -d -m 0755 "$dir"
-    cat > "$dir/org.linuxpasskey.host.json" <<EOF
-{
-  "name": "org.linuxpasskey.host",
-  "description": "Linux Passkey Native Messaging Host",
-  "path": "$NATIVE_HOST",
-  "type": "stdio",
-  "allowed_origins": [
-    "chrome-extension://$CHROMIUM_EXT_ID/"
-  ]
-}
-EOF
-    note "$dir/org.linuxpasskey.host.json"
-  done
-
-  FIREFOX_DIRS=(
-    "$HOME/.mozilla/native-messaging-hosts"
-    "$HOME/.librewolf/native-messaging-hosts"
-  )
-  for dir in "${FIREFOX_DIRS[@]}"; do
-    install -d -m 0755 "$dir"
-    cat > "$dir/org.linuxpasskey.host.json" <<EOF
-{
-  "name": "org.linuxpasskey.host",
-  "description": "Linux Passkey Native Messaging Host",
-  "path": "$NATIVE_HOST",
-  "type": "stdio",
-  "allowed_extensions": [
-    "$FIREFOX_EXT_ID"
-  ]
-}
-EOF
-    note "$dir/org.linuxpasskey.host.json"
-  done
-else
-  note "browser extension or native host not found; using virtual HID authenticator only"
+# Older releases shipped a Chrome/Firefox extension plus a native messaging
+# host. Both are gone; remove them so a stale extension cannot keep
+# intercepting navigator.credentials calls in front of the native HID device.
+legacy_found=0
+for path in "$SHARE/browser-extension" "$LEGACY_EXT_BASE" \
+  "$BINDIR/linux-passkey-native-host" "$SHARE/native_host.py"; do
+  [ -e "$path" ] && legacy_found=1
+done
+if [ "$legacy_found" -eq 1 ]; then
+  echo "Removing leftover browser extension files from older versions..."
+  rm -rf "$SHARE/browser-extension" "$LEGACY_EXT_BASE" 2>/dev/null || true
+  rm -f "$BINDIR/linux-passkey-native-host" "$SHARE/native_host.py" 2>/dev/null || true
+fi
+for dir in \
+  "$HOME/.config/google-chrome/NativeMessagingHosts" \
+  "$HOME/.config/google-chrome-beta/NativeMessagingHosts" \
+  "$HOME/.config/google-chrome-unstable/NativeMessagingHosts" \
+  "$HOME/.config/chromium/NativeMessagingHosts" \
+  "$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts" \
+  "$HOME/.config/microsoft-edge/NativeMessagingHosts" \
+  "$HOME/.config/microsoft-edge-dev/NativeMessagingHosts" \
+  "$HOME/.config/vivaldi/NativeMessagingHosts" \
+  "$HOME/.mozilla/native-messaging-hosts" \
+  "$HOME/.librewolf/native-messaging-hosts"; do
+  if [ -e "$dir/org.linuxpasskey.host.json" ]; then
+    rm -f "$dir/org.linuxpasskey.host.json" 2>/dev/null || true
+    legacy_found=1
+  fi
+done
+if [ "$legacy_found" -eq 1 ]; then
+  note "Legacy extension files removed; delete the dead Linux Passkey entry"
+  note "once in chrome://extensions / about:addons if your browser still lists it."
 fi
 
 echo "Installing the passkeyd user service..."
@@ -230,11 +200,7 @@ if id -Gn 2>/dev/null | grep -qw input; then
 else
   echo "              if you just joined the input group, log out/in once to activate it."
 fi
-echo "  Browsers (native HID): Chrome/Firefox discover the virtual HID security key"
-echo "                         for roaming/security-key prompts with no extension."
-echo "  Browsers (Touch ID):   For platform passkeys & automatic fingerprint prompts,"
-echo "                         load the extension once:"
-echo "                           Chrome/Brave/Edge -> chrome://extensions (Developer mode -> Load unpacked):"
-echo "                             $HOME/.local/share/linux-passkey/extensions/chromium"
-echo "                           Firefox -> about:debugging -> This Firefox -> Load Temporary Add-on (or signed XPI):"
-echo "                             $HOME/.local/share/linux-passkey/extensions/firefox/manifest.json"
+echo "  Browsers:   no extension needed; Chrome/Firefox discover the virtual"
+echo "              HID device in their native passkey prompts."
+echo "              (Upgrading from an older release? Remove the old Linux Passkey"
+echo "              extension from Chrome/Firefox — it is no longer used.)"

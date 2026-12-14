@@ -37,6 +37,37 @@ def collect_payload(packets: list[bytes]) -> tuple[int, int, bytes]:
     return cid, command, bytes(body[:length])
 
 
+def collect_messages(packets: list[bytes]) -> list[tuple[int, int, bytes]]:
+    """Reassemble every CTAPHID message in `packets`, grouped by channel."""
+    messages: list[tuple[int, int, bytes]] = []
+    index = 0
+    while index < len(packets):
+        first = packets[index]
+        if first[4] == (0x80 | uhid.CTAPHID_KEEPALIVE):
+            index += 1
+            continue
+        (cid,) = struct.unpack(">I", first[:4])
+        command = first[4] & 0x7F
+        (length,) = struct.unpack(">H", first[5:7])
+        body = bytearray(first[7:64])
+        index += 1
+        while len(body) < length and index < len(packets):
+            body.extend(packets[index][5:64])
+            index += 1
+        messages.append((cid, command, bytes(body[:length])))
+    return messages
+
+
+def open_channel(core, sent: list[bytes]) -> int:
+    sent.clear()
+    for packet in uhid.fragment(
+        uhid.BROADCAST_CID, uhid.CTAPHID_INIT, b"\x01\x02\x03\x04\x05\x06\x07\x08"
+    ):
+        core.handle_report(packet)
+    _, _, payload = collect_payload(sent)
+    return struct.unpack(">I", payload[8:12])[0]
+
+
 class FakeDaemon:
     def __init__(self) -> None:
         self.requests: list[dict] = []
@@ -272,6 +303,46 @@ class CoreProtocolTests(unittest.TestCase):
         _, _, payload = collect_payload(self.harness.sent)
         self.assertEqual(payload[16], uhid.CAP_WINK | uhid.CAP_CBOR)
         self.assertEqual(uhid.CAP_CBOR, 0x04)
+
+    def test_get_info_answers_while_another_operation_waits(self) -> None:
+        # A browser whose dialog is closed without a CANCEL can leave an
+        # operation pending for its full timeout. A second browser must still
+        # be able to discover the device (GetInfo) instead of seeing BUSY.
+        sent: list[bytes] = []
+        gate = threading.Event()
+
+        def daemon(request: dict) -> dict:
+            if request.get("op") == "ctap_get_assertion":
+                gate.wait(5)
+                return {"ok": False, "ctapStatus": 0x2E, "error": "NoCredentials"}
+            return {"ok": True}
+
+        core = uhid.AuthenticatorCore(daemon, sent.append)
+        first_cid = open_channel(core, sent)
+        second_cid = open_channel(core, sent)
+
+        params = uhid.cbor_encode({1: "example.com", 2: b"h" * 32})
+        for packet in uhid.fragment(
+            first_cid, uhid.CTAPHID_CBOR, bytes([uhid.CTAP_GET_ASSERTION]) + params
+        ):
+            core.handle_report(packet)
+        time.sleep(0.1)
+
+        sent.clear()
+        for packet in uhid.fragment(second_cid, uhid.CTAPHID_CBOR, bytes([uhid.CTAP_GET_INFO])):
+            core.handle_report(packet)
+
+        deadline = time.time() + 3
+        body = b""
+        while time.time() < deadline and not body:
+            for cid, command, payload in collect_messages(sent):
+                if cid == second_cid and command == uhid.CTAPHID_CBOR:
+                    body = payload
+            time.sleep(0.02)
+        gate.set()
+        self.assertTrue(body, "GetInfo was not answered while another operation waited")
+        self.assertEqual(body[0], uhid.CTAP_OK)
+        self.assertIn("FIDO_2_0", uhid.cbor_decode(body[1:])[1])
 
     def test_reset_is_refused(self) -> None:
         body = self.harness.transact_cbor(bytes([uhid.CTAP_RESET]))

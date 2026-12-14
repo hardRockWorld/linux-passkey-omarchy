@@ -406,6 +406,54 @@ class ApprovalCancellationTests(PasskeydTestBase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(result.get("error"), "NotAllowedError")
 
+class ApprovalSupersedeTests(PasskeydTestBase):
+    def test_new_request_supersedes_stale_pending(self) -> None:
+        # A browser that gave up (closed its dialog, crashed, or was killed)
+        # can leave a request waiting. A later request must not queue behind
+        # it for the full timeout; it takes over immediately.
+        daemon = passkeyd.PasskeyDaemon(
+            data_dir=self.base / "data-supersede",
+            runtime_dir=self.base / "run-supersede",
+            key=self.key,
+            verify_user=lambda reason: True,
+            auto_prompt=False,
+        )
+        first = self.create_request()
+        first["requestId"] = "first"
+        first["timeout"] = 30000
+        second = self.create_request(rp_id="other.example")
+        second["requestId"] = "second"
+        second["timeout"] = 30000
+
+        first_result: dict[str, object] = {}
+        second_result: dict[str, object] = {}
+        first_worker = threading.Thread(
+            target=lambda: first_result.update(daemon.handle_command(first)), daemon=True
+        )
+        first_worker.start()
+        deadline = time.time() + 5
+        while time.time() < deadline and (daemon._pending or {}).get("requestId") != "first":
+            time.sleep(0.01)
+
+        second_worker = threading.Thread(
+            target=lambda: second_result.update(daemon.handle_command(second)), daemon=True
+        )
+        second_worker.start()
+
+        first_worker.join(3)
+        self.assertFalse(first_worker.is_alive(), "stale request was not superseded")
+        self.assertEqual(first_result.get("error"), "NotAllowedError")
+
+        deadline = time.time() + 5
+        while time.time() < deadline and (daemon._pending or {}).get("requestId") != "second":
+            time.sleep(0.01)
+        self.assertEqual((daemon._pending or {}).get("requestId"), "second")
+
+        daemon.approve_pending()
+        second_worker.join(5)
+        self.assertFalse(second_worker.is_alive())
+        self.assertTrue(second_result.get("ok"), second_result)
+
 
 class SocketProtocolTests(PasskeydTestBase):
     def test_newline_delimited_round_trip_with_partial_reads(self) -> None:

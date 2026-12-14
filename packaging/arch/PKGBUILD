@@ -1,6 +1,6 @@
 # Maintainer: Gourab Mahapatra <mgourab@hotmail.com>
 pkgname=linux-passkey-omarchy
-pkgver=0.3.1
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="Windows Hello-style passkey manager and approval service for Arch Linux and Omarchy (developer preview)"
 arch=('x86_64')
@@ -48,7 +48,6 @@ package() {
 
   install -Dm755 packages/linux-passkey/passkeyd.py "$pkgdir/usr/bin/passkeyd"
   install -Dm755 packages/linux-passkey/linux-passkey-ctl "$pkgdir/usr/bin/linux-passkey-ctl"
-  install -Dm755 packages/linux-passkey/native_host.py "$pkgdir/usr/bin/linux-passkey-native-host"
   install -Dm755 packages/linux-passkey-setup "$pkgdir/usr/bin/linux-passkey-setup"
   install -Dm644 packages/linux-passkey/uhid_authenticator.py "$pkgdir/usr/lib/linux-passkey/uhid_authenticator.py"
   install -Dm644 packaging/udev/99-linux-passkey-uhid.rules \
@@ -56,18 +55,6 @@ package() {
   install -Dm644 packaging/modules-load.d/linux-passkey.conf \
     "$pkgdir/usr/lib/modules-load.d/linux-passkey.conf"
   install -Dm644 packaging/passkeyd.service "$pkgdir/usr/lib/systemd/user/passkeyd.service"
-
-  install -d "$pkgdir/usr/share/linux-passkey/browser-extension"
-  install -m0644 packages/browser-extension/manifest.json \
-    "$pkgdir/usr/share/linux-passkey/browser-extension/manifest.json"
-  install -m0644 packages/browser-extension/manifest.firefox.json \
-    "$pkgdir/usr/share/linux-passkey/browser-extension/manifest.firefox.json"
-  install -m0644 packages/browser-extension/background.js \
-    "$pkgdir/usr/share/linux-passkey/browser-extension/background.js"
-  install -m0644 packages/browser-extension/content.js \
-    "$pkgdir/usr/share/linux-passkey/browser-extension/content.js"
-  install -m0644 packages/browser-extension/injected.js \
-    "$pkgdir/usr/share/linux-passkey/browser-extension/injected.js"
 
   install -d "$pkgdir/usr/share/linux-passkey/omarchy-shell-plugin/local.passkey/i18n"
   install -m0644 packages/omarchy-shell-plugin/local.passkey/manifest.json \

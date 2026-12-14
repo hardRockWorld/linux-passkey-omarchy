@@ -83,7 +83,7 @@ Additional caveats:
 - A record created in the manager while the service is stopped is an
   inspection-only placeholder (`browserUsable: false`). With the service
   running, the manager writes a real encrypted record through `passkeyd`.
-- If you upgraded from 0.2.x, remove the old Linux Passkey browser extension;
+- If you upgraded from an older release, remove the old Linux Passkey browser extension;
   it is no longer used or shipped.
 
 ## Recommendations
@@ -96,7 +96,7 @@ Additional caveats:
 - Review the source before installing. The service is a small set of readable
   Python files.
 - Run `linux-passkey-uninstall --purge` if you stop using the project (and
-  remove the old browser extension if you had 0.2.x installed).
+  remove the old browser extension if an older release installed it).
 
 ## Cryptography details
 
