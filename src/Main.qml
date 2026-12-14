@@ -20,6 +20,7 @@ ApplicationWindow {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property bool typing: searchField.activeFocus || createDialog.opened || resetDialog.opened || help.opened
+    readonly property bool locked: backend.locked
 
     // 0 = normal manager view, 1 = pending browser approval banner/focus
     readonly property int mode: backend.hasPendingRequest ? 1 : 0
@@ -30,28 +31,31 @@ ApplicationWindow {
         if (key === "service_unavailable") return qsTr("passkeyd user service is not installed or could not be switched.")
         if (key === "reset_cancelled") return qsTr("Reset cancelled because verification did not complete.")
         if (key === "verification_failed") return qsTr("System login verification was cancelled or failed.")
+        if (key === "locked") return qsTr("Unlock Passkeys with your fingerprint first.")
+        if (key === "unlock_failed") return qsTr("Fingerprint verification was cancelled or failed. Try again.")
         return ""
     }
 
-    Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.open() }
-    Shortcut { sequence: "F1"; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
+    Shortcut { sequence: "?"; enabled: !win.typing && !win.locked; onActivated: help.open() }
+    Shortcut { sequence: "F1"; enabled: !win.locked; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: "Q"; enabled: !win.typing && !win.locked; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "N"; enabled: !win.typing; onActivated: createDialog.open() }
-    Shortcut { sequence: "Ctrl+N"; onActivated: createDialog.open() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: searchField.forceActiveFocus() }
-    Shortcut { sequence: "V"; enabled: !win.typing; onActivated: backend.toggleRequireVerification() }
-    Shortcut { sequence: "R"; enabled: !win.typing; onActivated: resetDialog.open() }
-    Shortcut { sequence: "Up"; enabled: !win.typing && passkeyList.count > 0; onActivated: {
+    Shortcut { sequence: "N"; enabled: !win.typing && !win.locked; onActivated: createDialog.open() }
+    Shortcut { sequence: "Ctrl+N"; enabled: !win.locked; onActivated: createDialog.open() }
+    Shortcut { sequence: "Ctrl+F"; enabled: !win.locked; onActivated: searchField.forceActiveFocus() }
+    Shortcut { sequence: "V"; enabled: !win.typing && !win.locked; onActivated: backend.toggleRequireVerification() }
+    Shortcut { sequence: "R"; enabled: !win.typing && !win.locked; onActivated: resetDialog.open() }
+    Shortcut { sequence: "Ctrl+L"; enabled: !win.locked; onActivated: backend.lock() }
+    Shortcut { sequence: "Up"; enabled: !win.typing && !win.locked && passkeyList.count > 0; onActivated: {
         var next = Math.max(0, backend.selectedIndex - 1)
         backend.selectIndex(next)
     } }
-    Shortcut { sequence: "Down"; enabled: !win.typing && passkeyList.count > 0; onActivated: {
+    Shortcut { sequence: "Down"; enabled: !win.typing && !win.locked && passkeyList.count > 0; onActivated: {
         var next = Math.min(passkeyList.count - 1, backend.selectedIndex + 1)
         backend.selectIndex(next)
     } }
-    Shortcut { sequence: "Delete"; enabled: !win.typing && backend.selectedIndex >= 0; onActivated: backend.deleteSelected() }
-    Shortcut { sequence: "Escape"; onActivated: {
+    Shortcut { sequence: "Delete"; enabled: !win.typing && !win.locked && backend.selectedIndex >= 0; onActivated: backend.deleteSelected() }
+    Shortcut { sequence: "Escape"; enabled: !win.locked; onActivated: {
         if (searchField.activeFocus) {
             searchField.focus = false
         } else if (help.opened) {
@@ -178,6 +182,14 @@ ApplicationWindow {
                             Material.roundedScale: theme.radius
                             focusPolicy: Qt.NoFocus
                             onClicked: help.open()
+                        }
+
+                        Button {
+                            objectName: "lockButton"
+                            text: qsTr("Lock")
+                            Material.roundedScale: theme.radius
+                            focusPolicy: Qt.NoFocus
+                            onClicked: backend.lock()
                         }
                     }
 
@@ -576,6 +588,113 @@ ApplicationWindow {
         }
     }
 
+    // Lock screen: covers everything until a fingerprint unlock mints a
+    // session token. The daemon enforces the same rule, so hiding this would
+    // still not expose the vault.
+    Rectangle {
+        id: lockScreen
+        objectName: "lockScreen"
+        anchors.fill: parent
+        visible: win.locked
+        z: 1000
+        color: theme.background
+        focus: visible
+
+        ColumnLayout {
+            anchors.centerIn: parent
+            width: Math.min(420, parent.width - 64)
+            spacing: 14
+
+            Image {
+                source: "qrc:/passkeys.svg"
+                sourceSize.width: 72
+                sourceSize.height: 72
+                Layout.preferredWidth: 72
+                Layout.preferredHeight: 72
+                Layout.alignment: Qt.AlignHCenter
+                opacity: 0.92
+            }
+
+            Label {
+                objectName: "lockTitle"
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("Passkeys is locked")
+                font.pixelSize: 26
+                font.bold: true
+            }
+
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: qsTr("Unlock with your fingerprint to view or manage stored passkeys.")
+                color: theme.colors.muted || theme.foreground
+            }
+
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                visible: backend.hasPendingRequest
+                text: qsTr("A website is waiting for a passkey approval.")
+                color: theme.accent
+                font.bold: true
+            }
+
+            Button {
+                id: unlockButton
+                objectName: "unlockButton"
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                text: backend.unlockBusy
+                    ? qsTr("Waiting for fingerprint…")
+                    : qsTr("Unlock with fingerprint")
+                enabled: backend.serviceRunning && !backend.unlockBusy
+                highlighted: true
+                Material.roundedScale: theme.radius
+                focusPolicy: Qt.StrongFocus
+                onClicked: backend.unlock()
+                contentItem: Label {
+                    text: unlockButton.text
+                    font: unlockButton.font
+                    color: theme.accentForeground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                visible: !backend.serviceRunning
+                text: qsTr("passkeyd is not running, so the vault cannot be unlocked.")
+                color: theme.colors.red || theme.accent
+            }
+
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                visible: backend.lastErrorKey !== "" && backend.serviceRunning
+                text: win.errorMessageFor(backend.lastErrorKey)
+                color: theme.colors.red || theme.accent
+                font.pixelSize: 12
+            }
+
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: qsTr("Locks automatically after %1 seconds. Browser sign-in prompts still ask for your fingerprint while this window is locked.")
+                    .arg(backend.unlockTimeoutSeconds)
+                color: theme.colors.muted || theme.foreground
+                font.pixelSize: 11
+            }
+        }
+    }
+
     // Create Passkey dialog
     Dialog {
         id: createDialog
@@ -710,6 +829,7 @@ ApplicationWindow {
                     { keys: "Ctrl+F", action: qsTr("Search passkeys") },
                     { keys: "V", action: qsTr("Toggle verification every time") },
                     { keys: "R", action: qsTr("Reset everything") },
+                    { keys: "Ctrl+L", action: qsTr("Lock the app") },
                     { keys: "? / F1", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]

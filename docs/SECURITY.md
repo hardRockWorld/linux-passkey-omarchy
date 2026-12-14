@@ -30,12 +30,40 @@ allow reasonable time before public disclosure.
 | UI state | `state.json` mode `0600` in the same private directory |
 | Approval | `pkexec` plus the desktop polkit agent; Omarchy routes it through `omarchy.polkit` |
 | Browser access | Virtual HID device gated by udev rule + `input` group; socket mode `0600` in a `0700` directory |
+| Management lock | Fingerprint/polkit unlock tokens (2 min default, 15–900 s), one per surface; `list/delete/reset/create/settings` refuse with `Locked` without one |
+| Shared state | While locked, `state.json`/`status` hide passkey count, recent activity, and the pending site/account |
+| Daemon process | `PR_SET_DUMPABLE=0` (no same-UID `/proc/<pid>/mem` or ptrace reads), core dumps off (`RLIMIT_CORE=0`), `umask 0077` |
+| Service sandbox | systemd `UMask=0077` only — most sandbox options imply `NoNewPrivileges`, which breaks the `pkexec` every approval spawns (see below) |
+
+## Management unlock
+
+Anyone who can open the Passkeys app or click the bar widget previously saw
+every stored passkey (site, username, dates, algorithms) with no further
+check, and `linux-passkey-ctl list` needed only socket access. That is closed
+now:
+
+- `passkeyd` issues a random unlock token only after a successful
+  fingerprint/polkit verification (`op: unlock`). Verification prompts are
+  serialised (one at a time), and five failures pause unlocks for 30 s.
+- Tokens live only in daemon memory and in the unlocking surface's process
+  memory (never on disk), expire after the vault's `unlockTimeoutSeconds`
+  (default 120 s), and are revoked by `lock` or by that surface closing.
+- Management operations (`list`, `delete`, `reset`, `create_local_record`,
+  `set_require_uv`, `set_auto_prompt`, `set_unlock_timeout`, `verify_user`)
+  require a valid token and otherwise return `Locked`.
+- Browser WebAuthn/CTAP operations are *not* token-gated — browsers cannot
+  hold a token — but each one still runs its own polkit approval prompt.
+  Approving from the bar widget while locked therefore works and is itself
+  the fingerprint check.
 
 ## Threat model
 
 ### In scope
 
 - Another local user trying to read the vault or connect to the socket.
+- Someone with brief physical access to your unlocked desktop opening the
+  manager app, the bar widget, or `linux-passkey-ctl list` and reading or
+  deleting your passkeys.
 - Accidental plaintext leakage of stored credentials.
 - A website silently creating or using a passkey without a visible prompt.
 - A malicious website trying to create or use a passkey without a browser prompt.
@@ -45,6 +73,12 @@ allow reasonable time before public disclosure.
 
 - An attacker with your user account, root, or the ability to ptrace your
   processes. They can read the keyring, the unlocked vault, and the socket.
+  (`PR_SET_DUMPABLE=0` raises the bar for opportunistic same-UID memory reads
+  of `passkeyd`, but a determined same-UID attacker who can ptrace can still
+  wait for an unlock or call the socket themselves.)
+- A same-UID process calling `unlock` itself: it will get its own polkit
+  prompt, so it still needs your fingerprint/password — but malware already
+  running as you can simply ask and rely on you approving absent-mindedly.
 - Malicious browser extensions with page-injection rights.
 - Compromise of the polkit agent or the desktop session.
 - Physical attacks, cold-boot attacks, or memory scraping.

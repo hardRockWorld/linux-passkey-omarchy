@@ -162,6 +162,11 @@ ExecStart=$BINDIR/passkeyd
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=2
+# Minimal sandbox on purpose (keep in sync with packaging/passkeyd.service):
+# most sandbox options imply NoNewPrivileges=true, which breaks pkexec
+# ("must be setuid root") and with it every fingerprint approval. UMask
+# does not. Process hardening lives in passkeyd.py (_harden_process).
+UMask=0077
 
 [Install]
 WantedBy=default.target

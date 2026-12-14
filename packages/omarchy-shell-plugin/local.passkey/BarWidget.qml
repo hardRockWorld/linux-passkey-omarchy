@@ -6,9 +6,14 @@ import qs.Commons as Commons
 import qs.Ui
 
 // Omarchy Shell alternative to gnome-shell-extension-linux-passkey.
-// Lives in the top bar, shows passkeyd status and pending browser requests
-// inside a native theme-aware PopupCard, and delegates identity verification
-// to omarchy.polkit (password or fingerprint).
+// Lives in the top bar and shows passkeyd status inside a native PopupCard.
+//
+// The details view is locked until `linux-passkey-ctl unlock` verifies the
+// user with the fingerprint reader (or password). The unlock token is kept in
+// this shell process memory only, is passed to the CLI as an argv item (never
+// through a shell), and is revoked when the popup closes. Browser approval
+// actions are intentionally reachable while locked: pressing Approve itself
+// starts the daemon's fingerprint/polkit prompt.
 BarWidget {
   id: root
   moduleName: "local.passkey"
@@ -17,22 +22,36 @@ BarWidget {
 
   property bool popupOpen: false
   property bool serviceRunning: true
-  property int passkeyCount: 4
-  property bool requireVerificationAlways: true
   property bool hasPendingRequest: false
   property string pendingKind: "get"
   property string pendingRpId: ""
   property string pendingUsername: ""
   property var pendingAccounts: []
   property int selectedAccountIdx: 0
+
+  // Unlocked details (in-memory only; cleared on close and on timeout).
+  property bool unlocked: false
+  property bool unlockBusy: false
+  property string unlockToken: ""
+  property string unlockError: ""
+  property int unlockSeconds: 120
+  property int passkeyCount: 0
+  property bool requireVerificationAlways: true
   property var recentActivity: []
 
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
   readonly property string statePath: runtimeDir + "/linux-passkey/state.json"
+  readonly property string ctl: "linux-passkey-ctl"
 
-  function close() { popupOpen = false }
+  function close() {
+    popupOpen = false
+    relock()
+  }
 
-  function open() { popupOpen = true }
+  function open() {
+    popupOpen = true
+    if (unlocked) refreshStatus()
+  }
 
   // Neutralize any markup-shaped input from IPC/files before passing to
   // tooltips or shared sinks.
@@ -43,7 +62,60 @@ BarWidget {
     return s.length > limit ? s.slice(0, limit) : s
   }
 
+  function readPending(data) {
+    if (data && typeof data.pendingRequest === "object" && data.pendingRequest) {
+      pendingKind = data.pendingRequest.kind === "create" ? "create" : "get"
+      pendingRpId = plainText(data.pendingRequest.rpId, 128)
+      pendingUsername = plainText(data.pendingRequest.username, 128)
+      var accts = []
+      if (Array.isArray(data.pendingRequest.accounts)) {
+        for (var i = 0; i < Math.min(data.pendingRequest.accounts.length, 8); i++) {
+          var a = data.pendingRequest.accounts[i]
+          if (a && typeof a === "object") {
+            accts.push({
+              id: plainText(a.id, 96),
+              label: plainText(a.username || a.displayName || "Account", 80)
+            })
+          }
+        }
+      }
+      pendingAccounts = accts
+      selectedAccountIdx = 0
+    } else {
+      pendingRpId = ""
+      pendingUsername = ""
+      pendingAccounts = []
+    }
+  }
+
   function applyStateJson(rawText) {
+    if (!rawText || rawText.length > 65536) return
+    try {
+      var data = JSON.parse(rawText)
+      if (typeof data.serviceRunning === "boolean") serviceRunning = data.serviceRunning
+      if (typeof data.requireVerificationAlways === "boolean")
+        requireVerificationAlways = data.requireVerificationAlways
+
+      // The shared state file never carries site/account details while no
+      // token is present; it only says that something is waiting.
+      if (typeof data.hasPendingRequest === "boolean")
+        hasPendingRequest = data.hasPendingRequest
+      else
+        hasPendingRequest = data.pendingRequest !== null && data.pendingRequest !== undefined
+      if (data.pendingRequest && typeof data.pendingRequest === "object") {
+        readPending(data)
+      } else {
+        pendingRpId = ""
+        pendingUsername = ""
+        pendingAccounts = []
+      }
+      if (hasPendingRequest) popupOpen = true
+    } catch (e) {
+      // Ignore malformed transient writes while passkeyd updates state.json
+    }
+  }
+
+  function applyStatusJson(rawText) {
     if (!rawText || rawText.length > 65536) return
     try {
       var data = JSON.parse(rawText)
@@ -52,34 +124,8 @@ BarWidget {
         passkeyCount = Math.floor(data.passkeyCount)
       if (typeof data.requireVerificationAlways === "boolean")
         requireVerificationAlways = data.requireVerificationAlways
-
-      if (data.pendingRequest && typeof data.pendingRequest === "object") {
-        pendingKind = data.pendingRequest.kind === "create" ? "create" : "get"
-        pendingRpId = plainText(data.pendingRequest.rpId, 128)
-        pendingUsername = plainText(data.pendingRequest.username, 128)
-        var accts = []
-        if (Array.isArray(data.pendingRequest.accounts)) {
-          for (var i = 0; i < Math.min(data.pendingRequest.accounts.length, 8); i++) {
-            var a = data.pendingRequest.accounts[i]
-            if (a && typeof a === "object") {
-              accts.push({
-                id: plainText(a.id, 64),
-                label: plainText(a.username || a.displayName || "Account", 80)
-              })
-            }
-          }
-        }
-        pendingAccounts = accts
-        selectedAccountIdx = 0
-        hasPendingRequest = pendingRpId.length > 0
-        if (hasPendingRequest) popupOpen = true
-      } else {
-        hasPendingRequest = false
-        pendingRpId = ""
-        pendingUsername = ""
-        pendingAccounts = []
-      }
-
+      if (typeof data.hasPendingRequest === "boolean") hasPendingRequest = data.hasPendingRequest
+      readPending(data)
       if (Array.isArray(data.recent)) {
         var list = []
         for (var j = 0; j < Math.min(data.recent.length, 4); j++) {
@@ -95,32 +141,65 @@ BarWidget {
         recentActivity = list
       }
     } catch (e) {
-      // Ignore malformed transient writes while passkeyd updates state.json
+      // Keep the last good snapshot.
     }
+  }
+
+  function refreshStatus() {
+    if (!unlocked || unlockToken.length === 0 || statusProcess.running) return
+    statusProcess.command = [ctl, "--token", unlockToken, "status"]
+    statusProcess.running = true
+  }
+
+  function requestUnlock() {
+    if (unlockBusy || !serviceRunning) return
+    unlockBusy = true
+    unlockError = ""
+    unlockProcess.command = [ctl, "unlock"]
+    unlockProcess.running = true
+  }
+
+  function relock() {
+    autoLockTimer.stop()
+    autoLockTimer.interval = unlockSeconds * 1000
+    if (unlockToken.length > 0 && !lockProcess.running) {
+      lockProcess.command = [ctl, "--token", unlockToken, "lock"]
+      lockProcess.running = true
+    }
+    unlockToken = ""
+    unlocked = false
+    unlockBusy = false
+    unlockError = ""
+    passkeyCount = 0
+    recentActivity = []
+  }
+
+  function toggleRequireAlways() {
+    if (!unlocked) return
+    var next = !requireVerificationAlways
+    requireVerificationAlways = next
+    actionProcess.command = [ctl, "--token", unlockToken, "set-require-uv", next ? "1" : "0"]
+    actionProcess.running = true
   }
 
   function respondToPending(approved) {
     var reqAccount = (pendingAccounts.length > 0 && pendingAccounts[selectedAccountIdx])
       ? pendingAccounts[selectedAccountIdx].id
       : ""
-    if (root.bar) {
-      var cmd = approved
-        ? "linux-passkey-ctl approve " + JSON.stringify(reqAccount)
-        : "linux-passkey-ctl deny"
-      root.bar.run(cmd)
-    }
+    // argv, not a shell string: account ids come from daemon state.
+    approvalProcess.command = approved
+      ? [ctl, "approve", reqAccount]
+      : [ctl, "deny"]
+    approvalProcess.running = true
     hasPendingRequest = false
   }
 
-  function toggleRequireAlways() {
-    requireVerificationAlways = !requireVerificationAlways
-    if (root.bar) {
-      root.bar.run("linux-passkey-ctl set-require-uv " + (requireVerificationAlways ? "1" : "0"))
-    }
+  function lockNow() {
+    relock()
   }
 
   function openManager() {
-    popupOpen = false
+    close()
     if (root.bar) root.bar.run("passkeys")
   }
 
@@ -138,20 +217,89 @@ BarWidget {
     directory: Qt.resolvedUrl("i18n")
   }
 
+  Timer {
+    id: autoLockTimer
+    interval: root.unlockSeconds * 1000
+    repeat: false
+    onTriggered: root.relock()
+  }
+
+  Process {
+    id: unlockProcess
+    running: false
+    stdout: StdioCollector { id: unlockStdout; waitForEnd: true }
+    onExited: function(exitCode) {
+      root.unlockBusy = false
+      var text = String(unlockStdout.text || "")
+      try {
+        var data = JSON.parse(text)
+        if (data.ok === true && typeof data.token === "string" && data.token.length > 0) {
+          root.unlockToken = data.token
+          root.unlocked = true
+          root.unlockError = ""
+          root.unlockSeconds = Math.max(15, Math.min(900, Number(data.expiresIn) || 120))
+          autoLockTimer.interval = root.unlockSeconds * 1000
+          autoLockTimer.restart()
+          root.refreshStatus()
+        } else {
+          root.unlockError = root.plainText(data.message || data.error || "", 120)
+        }
+      } catch (e) {
+        root.unlockError = strings.t("unlock.failed")
+      }
+    }
+  }
+
+  Process {
+    id: statusProcess
+    running: false
+    stdout: StdioCollector { id: statusStdout; waitForEnd: true }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) return
+      root.applyStatusJson(String(statusStdout.text || ""))
+    }
+  }
+
+  Process {
+    id: lockProcess
+    running: false
+  }
+
+  Process {
+    id: actionProcess
+    running: false
+    onExited: function(exitCode) { root.refreshStatus() }
+  }
+
+  Process {
+    id: approvalProcess
+    running: false
+    onExited: function(exitCode) {
+      if (root.unlocked) root.refreshStatus()
+    }
+  }
+
   WidgetButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.hasPendingRequest ? "\u{f0498}" : "\u{f0306}"
+    text: root.hasPendingRequest
+      ? "\u{f0498}"
+      : (root.unlocked ? "\u{f0306}" : "\u{f023}")
     active: root.hasPendingRequest
     tooltipText: root.hasPendingRequest
-      ? strings.t("tooltip.pending").arg(root.plainText(root.pendingRpId, 80))
-      : (root.serviceRunning ? strings.t("tooltip.ready") : strings.t("tooltip.offline"))
+      ? (root.pendingRpId.length > 0
+        ? strings.t("tooltip.pending").arg(root.plainText(root.pendingRpId, 80))
+        : strings.t("tooltip.pendingLocked"))
+      : (root.unlocked
+        ? strings.t("tooltip.ready")
+        : (root.serviceRunning ? strings.t("tooltip.locked") : strings.t("tooltip.offline")))
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) {
         root.openManager()
       } else {
-        root.popupOpen = !root.popupOpen
+        if (root.popupOpen) root.close()
+        else root.open()
       }
     }
   }
@@ -176,7 +324,9 @@ BarWidget {
 
         Text {
           textFormat: Text.PlainText
-          text: "\u{f0306}"
+          text: root.hasPendingRequest
+            ? "\u{f0498}"
+            : (root.unlocked ? "\u{f0306}" : "\u{f023}")
           color: root.hasPendingRequest ? Commons.Color.accent : Commons.Color.popups.text
           font.family: root.bar ? root.bar.fontFamily : Style.font.family
           font.pixelSize: Style.font.subtitle
@@ -202,7 +352,9 @@ BarWidget {
             textFormat: Text.PlainText
             text: root.hasPendingRequest
               ? strings.t("status.pending")
-              : (root.serviceRunning ? strings.t("status.ready") : strings.t("status.offline"))
+              : (root.serviceRunning
+                ? (root.unlocked ? strings.t("status.unlocked") : strings.t("status.locked"))
+                : strings.t("status.offline"))
             color: root.hasPendingRequest ? Commons.Color.accent : Commons.Color.muted
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
@@ -216,7 +368,9 @@ BarWidget {
         width: parent.width
       }
 
-      // Active browser approval drawer (register or sign-in + account picker)
+      // Active browser approval drawer (register or sign-in + account picker).
+      // Reachable while locked on purpose: Approve itself triggers the
+      // daemon's fingerprint/polkit prompt.
       Column {
         width: parent.width
         spacing: Style.space(8)
@@ -226,9 +380,11 @@ BarWidget {
           textFormat: Text.PlainText
           width: parent.width
           wrapMode: Text.WordWrap
-          text: (root.pendingKind === "create"
-            ? strings.t("prompt.create")
-            : strings.t("prompt.use")).arg(root.pendingRpId)
+          text: root.pendingRpId.length > 0
+            ? (root.pendingKind === "create"
+              ? strings.t("prompt.create").arg(root.pendingRpId)
+              : strings.t("prompt.use").arg(root.pendingRpId))
+            : strings.t("prompt.pendingLocked")
           color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.body
@@ -302,11 +458,72 @@ BarWidget {
         }
       }
 
-      // Idle summary & quick controls
+      // Locked details view: the vault stays closed until fingerprint unlock.
       Column {
         width: parent.width
         spacing: Style.space(8)
-        visible: !root.hasPendingRequest
+        visible: !root.hasPendingRequest && !root.unlocked
+
+        Text {
+          textFormat: Text.PlainText
+          width: parent.width
+          wrapMode: Text.WordWrap
+          text: strings.t("locked.hint")
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.body
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          width: parent.width
+          wrapMode: Text.WordWrap
+          visible: root.unlockError.length > 0
+          text: root.unlockError
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+        }
+
+        Button {
+          width: parent.width
+          text: root.unlockBusy
+            ? strings.t("action.unlocking")
+            : strings.t("action.unlock")
+          iconText: "\u{f023}"
+          selected: true
+          enabled: root.serviceRunning && !root.unlockBusy
+          onClicked: root.requestUnlock()
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          width: parent.width
+          wrapMode: Text.WordWrap
+          visible: root.serviceRunning
+          text: strings.t("locked.autoLock").arg(root.unlockSeconds)
+          color: Commons.Color.muted
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          width: parent.width
+          wrapMode: Text.WordWrap
+          visible: !root.serviceRunning
+          text: strings.t("locked.offline")
+          color: Commons.Color.muted
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+        }
+      }
+
+      // Unlocked summary & quick controls
+      Column {
+        width: parent.width
+        spacing: Style.space(8)
+        visible: !root.hasPendingRequest && root.unlocked
 
         Text {
           textFormat: Text.PlainText
@@ -387,12 +604,25 @@ BarWidget {
           }
         }
 
-        Button {
+        Row {
           width: parent.width
-          text: strings.t("action.openManager")
-          iconText: "\u{f0565}"
-          bordered: true
-          onClicked: root.openManager()
+          spacing: Style.space(8)
+
+          Button {
+            width: (parent.width - Style.space(8)) * 0.38
+            text: strings.t("action.lock")
+            iconText: "\u{f023}"
+            bordered: true
+            onClicked: root.lockNow()
+          }
+
+          Button {
+            width: (parent.width - Style.space(8)) * 0.62
+            text: strings.t("action.openManager")
+            iconText: "\u{f0565}"
+            bordered: true
+            onClicked: root.openManager()
+          }
         }
       }
     }

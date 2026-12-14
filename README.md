@@ -61,8 +61,8 @@ traffic from the service.
 |---|---|
 | `passkeys` | Native Qt 6 / Qt Quick manager: search, inspect, filter, delete, and configure stored passkeys. Follows the live Omarchy theme and language. |
 | `passkeyd` | Per-user Python service. Stores credentials in an AES-256-GCM encrypted vault and asks for approval through polkit. |
-| `linux-passkey-ctl` | CLI for status, listing, approving, denying, deleting, and resetting. Used by the bar widget and useful for scripting. |
-| `local.passkey` | Omarchy Shell bar widget: service status, quick controls, recent activity, and approval prompts with an account chooser. |
+| `linux-passkey-ctl` | CLI for fingerprint unlock/lock, status, listing, approving, denying, deleting, and resetting. Used by the bar widget and useful for scripting. |
+| `local.passkey` | Omarchy Shell bar widget: locked service status, fingerprint-gated details, quick controls, recent activity, and approval prompts with an account chooser. |
 | Virtual HID authenticator | `uhid`-based FIDO2/U2F device browsers find in their native passkey prompts. No browser extension needed. |
 
 ## Project status
@@ -191,6 +191,16 @@ from `passkeyd` via polkit. Setup installs a udev rule and adds your user to
 the `input` group — log out and back in (or reboot) once so browsers pick up
 the group. Verify with `linux-passkey-ctl ping` (`uhidAvailable`/`hidActive`).
 
+**First, add a passkey on the site.** Passkeys are bound to the authenticator
+that created them, so a passkey made with Touch ID/Windows Hello/a phone
+cannot be used here. Sign in to the site normally, open its security settings,
+choose *add a passkey*, pick the security-key option in the browser prompt,
+and approve with your fingerprint. After that, usernameless "login with
+passkey" works on that site. GitHub and Amazon are verified end-to-end; see
+[docs/BROWSER-EXTENSION.md](docs/BROWSER-EXTENSION.md) for the full flow and
+compatibility notes. (A browser banner about "partial passkey support" refers
+to platform-authenticator detection on Linux; it does not stop this flow.)
+
 Upgrading from 0.2.x/0.3.1? Remove the old Linux Passkey extension from
 Chrome/Firefox. Setup deletes its files, but the browser may still list a dead
 entry until you click Remove. A stale extension intercepts `navigator.credentials`
@@ -215,6 +225,13 @@ passkeys
 | `R` | Reset all stored data |
 | `?` / `F1` | Show or hide shortcuts |
 | `Q` / `Ctrl+Q` | Quit |
+| `Ctrl+L` | Lock the app |
+
+The app opens **locked**: use the fingerprint to unlock it before passkeys can
+be viewed, searched, created, deleted, or reset. It re-locks automatically
+after two minutes (configurable on the daemon, 15 s–15 min). The Omarchy bar
+widget details are locked the same way — click the key icon, unlock with your
+fingerprint, and the popup locks again when it closes.
 
 The **New Passkey** form creates a local inspection entry for the manager. It is
 useful for exploring the UI, but it is not a browser-usable credential. Real
@@ -225,12 +242,13 @@ which reaches `passkeyd` via the virtual HID device.
 
 ```bash
 linux-passkey-ctl status
-linux-passkey-ctl list
+linux-passkey-ctl unlock               # fingerprint prompt; prints a token
+linux-passkey-ctl --token <token> list # management commands need the token
 linux-passkey-ctl approve
 linux-passkey-ctl deny
-linux-passkey-ctl set-require-uv 1
-linux-passkey-ctl delete <credential-id>
-linux-passkey-ctl reset
+linux-passkey-ctl --token <token> set-require-uv 1
+linux-passkey-ctl --token <token> delete <credential-id>
+linux-passkey-ctl --token <token> lock
 ```
 
 ## Data and security
@@ -247,6 +265,16 @@ linux-passkey-ctl reset
   otherwise it is written to a `0600` file in the data directory.
 - Approval uses **polkit**, so the prompt accepts your desktop password or an
   enrolled fingerprint, depending on your polkit agent.
+- The manager app and the Omarchy bar widget open **locked**. Viewing,
+  creating, deleting or resetting credentials requires a fingerprint-checked
+  unlock token from `passkeyd` (two minutes by default; failed attempts back
+  off). While locked, the shared `state.json` hides the passkey count, recent
+  activity, and the site/account behind a pending approval.
+- `passkeyd` runs non-dumpable (`PR_SET_DUMPABLE=0`, no core dumps) so other
+  same-user processes cannot read the decrypted vault from its memory. Its
+  systemd unit intentionally stays nearly unsandboxed (`UMask=0077` only):
+  most systemd sandbox options imply `NoNewPrivileges=true`, which strips
+  the setuid bit from `pkexec` and would break every fingerprint approval.
 - The service makes no network connections.
 
 This is a software authenticator. Keys are not stored in a TPM or secure

@@ -167,7 +167,28 @@ class PasskeysTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        // Existing tests exercise the manager behaviour behind the lock; the
+        // locked behaviour itself is covered by backendStartsLocked.
+        qputenv("LINUX_PASSKEY_DISABLE_APP_LOCK", "1");
+    }
+
+    void backendStartsLocked() {
+        qunsetenv("LINUX_PASSKEY_DISABLE_APP_LOCK");
+        QTemporaryDir dir;
+        Backend backend(dir.path() + "/run", dir.path() + "/data", dir.path() + "/plugin");
+        QVERIFY(backend.locked());
+        QCOMPARE(backend.totalCount(), 0);
+        QVERIFY(!backend.createPasskey("cloud.example.com", "alice@example.com", "ES256", true));
+        QCOMPARE(backend.lastErrorKey(), QString("locked"));
+        backend.toggleRequireVerification();
+        QCOMPARE(backend.lastErrorKey(), QString("locked"));
+        QVERIFY(backend.requireVerificationAlways());
+        backend.resetEverything();
+        QCOMPARE(backend.lastErrorKey(), QString("locked"));
+        qputenv("LINUX_PASSKEY_DISABLE_APP_LOCK", "1");
+    }
 
     void backendManagesPasskeysAndSettings() {
         QTemporaryDir dir;
@@ -474,6 +495,47 @@ private slots:
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    void windowStartsLocked() {
+        qunsetenv("LINUX_PASSKEY_DISABLE_APP_LOCK");
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/run", dir.path() + "/data", dir.path() + "/plugin");
+        QVERIFY(backend.locked());
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *lockScreen = item(window->contentItem(), "lockScreen");
+        QVERIFY(lockScreen);
+        QVERIFY(lockScreen->isVisible());
+        auto *unlockButton = item(window->contentItem(), "unlockButton");
+        QVERIFY(unlockButton);
+        // No daemon in the temp runtime dir, so there is nothing to unlock
+        // against yet: the button must stay disabled rather than fake an
+        // unlock.
+        QVERIFY(!unlockButton->isEnabled());
+
+        auto *createDialog = window->findChild<QObject *>("createDialog");
+        QVERIFY(createDialog);
+        QTest::keyClick(window, 'N');
+        QCOMPARE(createDialog->property("opened").toBool(), false);
+        QCOMPARE(backend.totalCount(), 0);
+
+        QCoreApplication::removeTranslator(&translator);
+        qputenv("LINUX_PASSKEY_DISABLE_APP_LOCK", "1");
     }
 };
 

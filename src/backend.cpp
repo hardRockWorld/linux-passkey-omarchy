@@ -46,7 +46,11 @@ Backend::Backend(const QString &runtimeDir, const QString &dataDir, const QStrin
     : QObject(parent)
     , m_runtimeDir(runtimeDir)
     , m_dataDir(dataDir)
-    , m_omarchyPluginDir(omarchyPluginDir) {
+    , m_omarchyPluginDir(omarchyPluginDir)
+    , m_locked(qEnvironmentVariableIntValue("LINUX_PASSKEY_DISABLE_APP_LOCK") == 0) {
+    m_lockTimer.setSingleShot(true);
+    connect(&m_lockTimer, &QTimer::timeout, this, &Backend::lock);
+
     loadLocalVault();
     initWatchers();
     refreshFromDaemonState();
@@ -89,6 +93,8 @@ void Backend::onWatchedPathChanged(const QString &path) {
 }
 
 void Backend::loadLocalVault() {
+    if (m_locked)
+        return;
     QFile file(m_dataDir + QStringLiteral("/credentials.json"));
     if (!file.open(QIODevice::ReadOnly))
         return;
@@ -152,7 +158,11 @@ void Backend::refreshFromDaemonState() {
         if (obj.contains(QStringLiteral("requireVerificationAlways")))
             nextRequireUv = obj.value(QStringLiteral("requireVerificationAlways")).toBool(true);
         const QJsonValue pendingVal = obj.value(QStringLiteral("pendingRequest"));
-        if (pendingVal.isObject()) {
+        if (!m_locked && pendingVal.isObject()) {
+            // The daemon only publishes site/account details in state.json
+            // shape when it has a detail worth showing; while locked it
+            // publishes a redacted {kind, locked} object with no rpId, which
+            // the locked branch below ignores in favour of hasPendingRequest.
             const QJsonObject p = pendingVal.toObject();
             nextRpId = p.value(QStringLiteral("rpId")).toString();
             if (!nextRpId.isEmpty()) {
@@ -160,16 +170,48 @@ void Backend::refreshFromDaemonState() {
                 nextKind = p.value(QStringLiteral("kind")).toString(QStringLiteral("get"));
                 nextUser = p.value(QStringLiteral("username")).toString();
             }
+        } else if (obj.contains(QStringLiteral("hasPendingRequest"))) {
+            nextPending = obj.value(QStringLiteral("hasPendingRequest")).toBool(false);
         }
     }
 
-    if (daemonRunning) {
-        QVariantMap listResp;
-        if (sendDaemonCommand({{QStringLiteral("op"), QStringLiteral("list")}}, &listResp)
-            && listResp.value(QStringLiteral("ok")).toBool()) {
-            m_all = listResp.value(QStringLiteral("credentials")).toList();
-            rebuildFiltered();
+    // While unlocked, ask the daemon for this session's view: it includes the
+    // pending site name and username that the shared state file deliberately
+    // hides while no token is present.
+    if (daemonRunning && !m_locked) {
+        QVariantMap status;
+        if (sendDaemonCommand({{QStringLiteral("op"), QStringLiteral("status")},
+                               {QStringLiteral("token"), m_token}},
+                              &status)
+            && status.value(QStringLiteral("ok")).toBool()) {
+            nextRequireUv = status.value(QStringLiteral("requireVerificationAlways"), true).toBool();
+            const QVariant pendingVal = status.value(QStringLiteral("pendingRequest"));
+            if (pendingVal.canConvert<QVariantMap>()) {
+                const QVariantMap p = pendingVal.toMap();
+                nextRpId = p.value(QStringLiteral("rpId")).toString();
+                if (!nextRpId.isEmpty()) {
+                    nextPending = true;
+                    nextKind = p.value(QStringLiteral("kind"), QStringLiteral("get")).toString();
+                    nextUser = p.value(QStringLiteral("username")).toString();
+                }
+            }
+        } else if (status.value(QStringLiteral("error")).toString() == QStringLiteral("Locked")) {
+            lock();
+            return;
         }
+    } else if (daemonRunning) {
+        // Locked: only the fact that something is waiting, never its details.
+        QVariantMap status;
+        if (sendDaemonCommand({{QStringLiteral("op"), QStringLiteral("status")}}, &status))
+            nextPending = status.value(QStringLiteral("hasPendingRequest"), false).toBool();
+    }
+
+    if (daemonRunning && !m_locked)
+        fetchCredentials();
+    else if (m_locked && !m_all.isEmpty()) {
+        m_all.clear();
+        m_selectedId.clear();
+        rebuildFiltered();
     }
 
     if (daemonRunning != m_serviceRunning || pluginNow != m_omarchyPluginInstalled) {
@@ -191,7 +233,24 @@ void Backend::refreshFromDaemonState() {
     }
 }
 
-bool Backend::sendDaemonCommand(const QVariantMap &request, QVariantMap *response) const {
+void Backend::fetchCredentials() {
+    if (m_locked || m_token.isEmpty())
+        return;
+    QVariantMap listResp;
+    if (!sendDaemonCommand({{QStringLiteral("op"), QStringLiteral("list")},
+                            {QStringLiteral("token"), m_token}},
+                           &listResp))
+        return;
+    if (!listResp.value(QStringLiteral("ok")).toBool()) {
+        if (listResp.value(QStringLiteral("error")).toString() == QStringLiteral("Locked"))
+            lock();
+        return;
+    }
+    m_all = listResp.value(QStringLiteral("credentials")).toList();
+    rebuildFiltered();
+}
+
+bool Backend::sendDaemonCommand(const QVariantMap &request, QVariantMap *response, int timeoutMs) const {
     const QString sockPath = m_runtimeDir + QStringLiteral("/passkeyd.sock");
     if (!QFileInfo::exists(sockPath))
         return false;
@@ -201,7 +260,14 @@ bool Backend::sendDaemonCommand(const QVariantMap &request, QVariantMap *respons
     if (!sock.waitForConnected(250))
         return false;
 
-    QByteArray bytes = QJsonDocument(QJsonObject::fromVariantMap(request)).toJson(QJsonDocument::Compact);
+    // Attach this surface's unlock token to every request that does not carry
+    // one explicitly (lock() passes the token it is revoking), so management
+    // operations are never sent un-authenticated by accident.
+    QVariantMap outgoing = request;
+    if (!m_token.isEmpty() && !outgoing.contains(QStringLiteral("token")))
+        outgoing.insert(QStringLiteral("token"), m_token);
+
+    QByteArray bytes = QJsonDocument(QJsonObject::fromVariantMap(outgoing)).toJson(QJsonDocument::Compact);
     bytes.append('\n');
     if (sock.write(bytes) != bytes.size() || !sock.waitForBytesWritten(1000))
         return false;
@@ -209,10 +275,9 @@ bool Backend::sendDaemonCommand(const QVariantMap &request, QVariantMap *respons
     // passkeyd answers with one newline-terminated JSON object. Some commands
     // (reset, approve) can wait on a fingerprint/polkit prompt, so allow time.
     constexpr int maxResponseBytes = 4 * 1024 * 1024;
-    constexpr int responseTimeoutMs = 120000;
     QByteArray data;
     while (!data.contains('\n') && data.size() < maxResponseBytes) {
-        if (!sock.waitForReadyRead(responseTimeoutMs))
+        if (!sock.waitForReadyRead(timeoutMs))
             break;
         data.append(sock.readAll());
         if (sock.state() != QLocalSocket::ConnectedState && data.isEmpty())
@@ -311,6 +376,10 @@ void Backend::selectIndex(int index) {
 }
 
 bool Backend::createPasskey(const QString &rpId, const QString &username, const QString &alg, bool discoverable) {
+    if (m_locked) {
+        setErrorKey(QStringLiteral("locked"));
+        return false;
+    }
     const QString cleanRp = rpId.trimmed();
     const QString cleanUser = username.trimmed();
     if (cleanRp.isEmpty() || cleanUser.isEmpty()) {
@@ -370,6 +439,10 @@ bool Backend::createPasskey(const QString &rpId, const QString &username, const 
 }
 
 bool Backend::deleteSelected() {
+    if (m_locked) {
+        setErrorKey(QStringLiteral("locked"));
+        return false;
+    }
     const QVariantMap current = selectedPasskey();
     if (current.isEmpty())
         return false;
@@ -396,6 +469,10 @@ bool Backend::deleteSelected() {
 }
 
 void Backend::toggleRequireVerification() {
+    if (m_locked) {
+        setErrorKey(QStringLiteral("locked"));
+        return;
+    }
     m_requireVerificationAlways = !m_requireVerificationAlways;
     if (m_serviceRunning) {
         sendDaemonCommand({{QStringLiteral("op"), QStringLiteral("set_require_uv")},
@@ -407,6 +484,10 @@ void Backend::toggleRequireVerification() {
 }
 
 void Backend::toggleService() {
+    if (m_locked) {
+        setErrorKey(QStringLiteral("locked"));
+        return;
+    }
     const QString action = m_serviceRunning ? QStringLiteral("stop") : QStringLiteral("start");
     auto *proc = new QProcess(this);
     connect(proc, &QProcess::finished, this, [this, proc](int exitCode, QProcess::ExitStatus status) {
@@ -419,6 +500,10 @@ void Backend::toggleService() {
 }
 
 void Backend::resetEverything() {
+    if (m_locked) {
+        setErrorKey(QStringLiteral("locked"));
+        return;
+    }
     if (m_serviceRunning) {
         QVariantMap resp;
         if (!sendDaemonCommand({{QStringLiteral("op"), QStringLiteral("reset")}}, &resp)
@@ -435,6 +520,10 @@ void Backend::resetEverything() {
 }
 
 void Backend::approvePending() {
+    if (m_locked) {
+        setErrorKey(QStringLiteral("locked"));
+        return;
+    }
     if (!m_hasPendingRequest)
         return;
     QVariantMap resp;
@@ -451,6 +540,101 @@ void Backend::denyPending() {
         return;
     sendDaemonCommand({{QStringLiteral("op"), QStringLiteral("deny_pending")}});
     refreshFromDaemonState();
+}
+
+QString Backend::ctlExecutable() const {
+    const QString override = qEnvironmentVariable("LINUX_PASSKEY_CTL");
+    if (!override.isEmpty() && QFileInfo(override).isExecutable())
+        return override;
+    const QString found = QStandardPaths::findExecutable(QStringLiteral("linux-passkey-ctl"));
+    if (!found.isEmpty())
+        return found;
+    const QString local = QDir::homePath() + QStringLiteral("/.local/bin/linux-passkey-ctl");
+    return QFileInfo(local).isExecutable() ? local : QString();
+}
+
+void Backend::unlock() {
+    if (!m_locked || m_unlockBusy)
+        return;
+    if (!m_serviceRunning) {
+        setErrorKey(QStringLiteral("service_unavailable"));
+        return;
+    }
+    const QString ctl = ctlExecutable();
+    if (ctl.isEmpty()) {
+        setErrorKey(QStringLiteral("unlock_failed"));
+        return;
+    }
+
+    m_unlockBusy = true;
+    emit lockChanged();
+
+    auto *proc = new QProcess(this);
+    proc->setProgram(ctl);
+    proc->setArguments({QStringLiteral("unlock")});
+    connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        m_unlockBusy = false;
+        proc->deleteLater();
+        setErrorKey(QStringLiteral("unlock_failed"));
+        emit lockChanged();
+    });
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, proc](int exitCode, QProcess::ExitStatus status) {
+                const QByteArray out = proc->readAllStandardOutput();
+                proc->deleteLater();
+                if (!m_unlockBusy)
+                    return;
+                m_unlockBusy = false;
+
+                const QJsonObject obj = QJsonDocument::fromJson(out).object();
+                const QString token = obj.value(QStringLiteral("token")).toString();
+                if (status == QProcess::NormalExit && exitCode == 0
+                    && obj.value(QStringLiteral("ok")).toBool() && !token.isEmpty()) {
+                    m_token = token;
+                    m_locked = false;
+                    m_unlockTimeoutSeconds =
+                        qBound(15, obj.value(QStringLiteral("expiresIn")).toInt(120), 900);
+                    m_lockTimer.start(m_unlockTimeoutSeconds * 1000);
+                    clearError();
+                    emit lockChanged();
+                    refreshFromDaemonState();
+                } else {
+                    m_locked = true;
+                    setErrorKey(QStringLiteral("unlock_failed"));
+                    emit lockChanged();
+                }
+            });
+    proc->start();
+}
+
+void Backend::lock() {
+    if (m_locked && m_all.isEmpty())
+        return;
+    m_lockTimer.stop();
+    const QString token = m_token;
+    m_token.clear();
+    m_locked = true;
+
+    // Revoke this surface's token right away instead of waiting for its TTL.
+    if (!token.isEmpty()) {
+        QVariantMap ignored;
+        sendDaemonCommand({{QStringLiteral("op"), QStringLiteral("lock")},
+                           {QStringLiteral("token"), token}},
+                          &ignored, 2000);
+    }
+
+    m_all.clear();
+    m_selectedId.clear();
+    m_selectedIndex = -1;
+    m_hasPendingRequest = false;
+    m_pendingKind.clear();
+    m_pendingRpId.clear();
+    m_pendingUsername.clear();
+    emit pendingChanged();
+    rebuildFiltered();
+    emit lockChanged();
 }
 
 void Backend::clearError() {

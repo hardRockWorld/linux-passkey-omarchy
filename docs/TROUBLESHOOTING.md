@@ -76,6 +76,56 @@ pkexec /usr/bin/true
 If the polkit dialog only offers a password, the desktop agent does not support
 fingerprint for that action.
 
+## Browser says “partial passkey support” / no passkey option
+
+That banner is about **platform-authenticator detection** on Linux
+(`isUserVerifyingPlatformAuthenticatorAvailable()` is `false` without a
+platform authenticator such as Windows Hello), not about whether sign-in
+works. Linux Passkey is a roaming (security-key style) device, so sites that
+only *offer* a passkey button when a platform authenticator exists may hide
+it — that affects every Linux setup, not just this one.
+
+What to do:
+
+1. Sign in to the site with your password (or your existing passkey on
+   another device).
+2. Open the site's security settings → *add a passkey*. Passkeys are bound to
+   the authenticator that created them; your Touch ID/Hello/phone passkey
+   cannot be used here, so register a **new** one for this device.
+3. Pick the security-key option in the browser prompt and approve with your
+   fingerprint.
+4. After that, "Continue with passkey" on that site works. GitHub and Amazon
+   are verified end-to-end (2026-12-14).
+
+If you click "sign in with passkey" before step 2, the device answers
+`0x2E NO_CREDENTIALS` — expected, because no passkey for that site exists in
+this vault yet. Sites pinned to `authenticatorAttachment: "platform"` will
+not use this device at all.
+
+## The app / bar widget shows locked, or `list` says `Locked`
+
+Management access is fingerprint-gated:
+
+- **Passkeys app**: opens on a lock screen. Click *Unlock with fingerprint*
+  (or press the button) and complete the polkit/fingerprint prompt. It
+  re-locks after two minutes by default, or immediately with `Ctrl+L` / the
+  Lock button.
+- **Omarchy bar widget**: clicking the key icon shows the locked card; unlock
+  with your fingerprint to see counts, recent activity and settings. Closing
+  the popup locks it again. Approving a browser request is still possible
+  while locked — Approve triggers its own fingerprint prompt.
+- **CLI**:
+  ```bash
+  linux-passkey-ctl unlock                    # fingerprint; prints {"token": ...}
+  linux-passkey-ctl --token <token> list
+  LINUX_PASSKEY_TOKEN=<token> linux-passkey-ctl delete <credential-id>
+  linux-passkey-ctl --token <token> lock
+  linux-passkey-ctl --token <token> set-unlock-timeout 300   # 15–900 seconds
+  ```
+  Five failed unlocks pause further attempts for 30 seconds
+  (`TooManyAttempts`). `status`/`ping` never need a token, but while locked
+  they hide the passkey count, recent activity, and the pending site/account.
+
 ## The Omarchy bar widget is missing
 
 ```bash
@@ -161,10 +211,11 @@ rm -rf build
 
 ## Reset everything
 
-From the app press `R`, or:
+From the app press `R` (unlock first), or:
 
 ```bash
-linux-passkey-ctl reset
+token=$(linux-passkey-ctl unlock | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+linux-passkey-ctl --token "$token" reset
 ```
 
 The reset asks for polkit approval. To remove the vault and key without the

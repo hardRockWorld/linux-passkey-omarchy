@@ -73,6 +73,63 @@ off, and `LINUX_PASSKEY_HID_DEBUG=1` for per-packet debug logs in
   account in the browser UI is the presence gesture that then triggers the
   fingerprint prompt.
 
+## Adding a passkey to a site (do this first)
+
+Passkeys are bound to the authenticator that created them. A passkey you made
+with Touch ID, Windows Hello or a phone lives on that device and **cannot** be
+used by Linux Passkey — and vice versa. So for every site:
+
+1. Sign in to the site normally (password / existing passkey).
+2. Open the site's **security settings** and choose *add a passkey* (often
+   under "Passkeys", "Security keys", or "Two-factor authentication").
+3. In the browser's prompt pick the **security key** option, then approve with
+   your fingerprint. The credential is now stored in the Linux Passkey vault
+   for that site.
+4. From now on, "Continue with passkey" / usernameless sign-in on that site
+   works: the browser asks the device, you approve with your fingerprint.
+
+If you click "sign in with passkey" *before* adding one, the device correctly
+answers "no credentials" (`0x2E`) — that is expected, not a failure. Add the
+passkey from settings first, then login works.
+
+### Verified sites
+
+Tested end-to-end on a clean install (register a new passkey, then sign in
+with it), 2026-12-14:
+
+| Site | Register new passkey | Sign in with passkey |
+|---|---|---|
+| GitHub | ✔ | ✔ (usernameless) |
+| Amazon | ✔ | ✔ |
+
+Other sites that allow roaming/security-key authenticators should work the
+same way; sites that pin `authenticatorAttachment: "platform"` will not (see
+Limitations). If a site rejects this device, please note it in an issue with
+the site name and step — that is the only reason to revisit a platform bridge.
+
+## Locked management surfaces
+
+Browsers never see the vault contents: `passkeyd` answers WebAuthn requests
+only behind its own fingerprint/polkit approval. The *management* surfaces
+(the Passkeys app, the Omarchy bar widget details, and
+`linux-passkey-ctl list/delete/reset/...`) additionally require an unlock: a
+fingerprint-checked session token, valid for two minutes by default
+(`unlockTimeoutSeconds` in the vault, 15–900 s). While locked, `status` /
+`state.json` report `locked: true`, hide the passkey count and recent
+activity, and redact the pending site/account. From the CLI:
+
+```bash
+linux-passkey-ctl unlock            # fingerprint prompt, prints a token
+linux-passkey-ctl list              # still Locked until you pass the token:
+linux-passkey-ctl --token <token> list
+LINUX_PASSKEY_TOKEN=<token> linux-passkey-ctl delete <credential-id>
+linux-passkey-ctl --token <token> lock
+```
+
+Browser sign-in approvals are deliberately *not* gated by this lock: pressing
+Approve in the bar (or in the browser flow) always triggers its own
+fingerprint prompt.
+
 ## Limitations
 
 - Requests pinned to `authenticatorAttachment: "platform"` will not use this

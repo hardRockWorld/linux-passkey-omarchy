@@ -4,6 +4,48 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Fingerprint-lock the management surfaces and document the real per-site
+passkey flow.
+
+### Security
+
+- `passkeyd`: management operations (`list`, `delete`, `reset`,
+  `create_local_record`, settings changes) now require a fingerprint/polkit
+  unlock token (`linux-passkey-ctl unlock`), valid for two minutes by default
+  (vault setting `unlockTimeoutSeconds`, 15–900 s) and revoked by `lock`.
+  Five failed unlocks pause further attempts for 30 seconds. Browser
+  WebAuthn/CTAP approvals are unchanged — each still runs its own prompt.
+- While locked, `status`/`state.json` hide the passkey count, recent
+  activity, and the pending site/account, reporting only that a request is
+  waiting.
+- The Passkeys app opens on a lock screen (re-locks on timeout or `Ctrl+L`);
+  the Omarchy bar widget details likewise require a fingerprint unlock and
+  lock again when the popup closes. Each surface holds its own token in
+  memory only.
+- `passkeyd` now runs non-dumpable (`PR_SET_DUMPABLE=0`), with core dumps
+  disabled and `umask 0077`, so same-user processes cannot read the decrypted
+  vault from its memory. The systemd unit is deliberately *not* given the
+  usual sandbox menu (`ProtectSystem`, `PrivateTmp`, seccomp, …): those
+  options imply `NoNewPrivileges=true`, which makes `pkexec` fail instantly
+  with "pkexec must be setuid root" and breaks every fingerprint approval
+  (verified live). Only `UMask=0077` is set, and `pkexec`'s stderr is now
+  logged to the journal on failure instead of being discarded.
+
+### Documentation
+
+- Documented the required first step — register a *new* passkey from each
+  site's security settings (passkeys are bound to the authenticator that
+  created them) — plus a verified-sites table (GitHub, Amazon: register and
+  usernameless sign-in both verified, 2026-12-14) and the "partial passkey
+  support" explanation.
+
+### Verified
+
+- Python suite (43 tests, incl. new unlock/token/back-off tests), Qt suite,
+  and a live daemon check of the locked/token flow.
+
 ## [0.4.0] — 2026-12-14
 
 Remove the browser extension permanently and make the native virtual HID path

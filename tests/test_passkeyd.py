@@ -70,12 +70,22 @@ class PasskeydTestBase(unittest.TestCase):
         self.daemon = self.make_daemon("data1", "run1")
 
     def make_daemon(self, data_name: str, run_name: str, key: bytes | None = None):
-        return passkeyd.PasskeyDaemon(
+        daemon = passkeyd.PasskeyDaemon(
             data_dir=self.base / data_name,
             runtime_dir=self.base / run_name,
             key=self.key if key is None else key,
             verify_user=lambda reason: True,
         )
+        self.token = self.mint_token(daemon)
+        return daemon
+
+    @staticmethod
+    def mint_token(daemon, ttl: float = 3600.0) -> str:
+        """Give a test daemon an already-unlocked management session."""
+        token = "test-" + os.urandom(8).hex()
+        with daemon._lock:
+            daemon._sessions[token] = time.monotonic() + ttl
+        return token
 
     def create_request(self, alg: int = -7, rp_id: str = "example.com"):
         return {
@@ -310,7 +320,9 @@ class VaultTests(PasskeydTestBase):
             runtime_dir=self.base / "run2",
             verify_user=lambda reason: True,
         )
-        listing = reopened.handle_command({"op": "list"})
+        listing = reopened.handle_command(
+            {"op": "list", "token": self.mint_token(reopened)}
+        )
         self.assertTrue(listing["ok"], listing)
         self.assertEqual(len(listing["credentials"]), 1)
         self.assertEqual(listing["credentials"][0]["id"], created["credentialId"])
@@ -329,7 +341,12 @@ class VaultTests(PasskeydTestBase):
         quarantined = list((self.base / "data1").glob("vault.enc.unreadable-*"))
         self.assertEqual(len(quarantined), 1)
         self.assertIsNotNone(recovered._recovered_from)
-        self.assertEqual(recovered.handle_command({"op": "list"})["credentials"], [])
+        self.assertEqual(
+            recovered.handle_command(
+                {"op": "list", "token": self.mint_token(recovered)}
+            )["credentials"],
+            [],
+        )
 
     def test_local_record_is_not_browser_usable(self) -> None:
         response = self.daemon.handle_command(
@@ -339,18 +356,27 @@ class VaultTests(PasskeydTestBase):
                 "username": "alice",
                 "alg": "ES256",
                 "discoverable": True,
+                "token": self.token,
             }
         )
         self.assertTrue(response["ok"], response)
-        listing = self.daemon.handle_command({"op": "list"})
+        listing = self.daemon.handle_command({"op": "list", "token": self.token})
         record = listing["credentials"][0]
         self.assertEqual(record["source"], "app")
         self.assertFalse(record["browserUsable"])
 
     def test_settings_round_trip(self) -> None:
-        self.assertTrue(self.daemon.handle_command({"op": "set_require_uv", "value": False})["ok"])
-        self.assertTrue(self.daemon.handle_command({"op": "set_auto_prompt", "value": False})["ok"])
-        status = self.daemon.handle_command({"op": "status"})
+        self.assertTrue(
+            self.daemon.handle_command(
+                {"op": "set_require_uv", "value": False, "token": self.token}
+            )["ok"]
+        )
+        self.assertTrue(
+            self.daemon.handle_command(
+                {"op": "set_auto_prompt", "value": False, "token": self.token}
+            )["ok"]
+        )
+        status = self.daemon.handle_command({"op": "status", "token": self.token})
         self.assertFalse(status["requireVerificationAlways"])
         self.assertFalse(status["autoPrompt"])
 
@@ -368,7 +394,9 @@ class CommandTests(PasskeydTestBase):
         self.assertFalse(response["ok"])
 
     def test_delete_missing_is_false(self) -> None:
-        response = self.daemon.handle_command({"op": "delete", "id": "missing"})
+        response = self.daemon.handle_command(
+            {"op": "delete", "id": "missing", "token": self.token}
+        )
         self.assertEqual(response, {"ok": False})
 
 
@@ -453,6 +481,114 @@ class ApprovalSupersedeTests(PasskeydTestBase):
         second_worker.join(5)
         self.assertFalse(second_worker.is_alive())
         self.assertTrue(second_result.get("ok"), second_result)
+
+
+class UnlockTests(PasskeydTestBase):
+    def locked_daemon(self, verified: bool = True, run_name: str = "run-lock"):
+        return passkeyd.PasskeyDaemon(
+            data_dir=self.base / "data-lock",
+            runtime_dir=self.base / run_name,
+            key=self.key,
+            verify_user=lambda reason: verified,
+            auto_prompt=False,
+        )
+
+    def test_management_operations_need_an_unlock(self) -> None:
+        daemon = self.locked_daemon()
+        ping = daemon.handle_command({"op": "ping"})
+        self.assertTrue(ping["ok"])
+        self.assertTrue(ping["locked"])
+        self.assertIsNone(ping["passkeyCount"])
+        self.assertEqual(ping["recent"], [])
+
+        state = json.loads((self.base / "run-lock" / "state.json").read_text())
+        self.assertTrue(state["locked"])
+        self.assertIsNone(state["passkeyCount"])
+        self.assertEqual(state["recent"], [])
+        self.assertFalse(state["hasPendingRequest"])
+
+        for request in (
+            {"op": "list"},
+            {"op": "delete", "id": "x"},
+            {"op": "reset"},
+            {"op": "set_require_uv", "value": False},
+            {"op": "set_auto_prompt", "value": False},
+            {"op": "set_unlock_timeout", "value": 300},
+            {"op": "create_local_record", "rpId": "example.com", "username": "alice"},
+            {"op": "verify_user"},
+        ):
+            response = daemon.handle_command(request)
+            self.assertFalse(response["ok"], request)
+            self.assertEqual(response["error"], "Locked", request)
+
+        self.assertTrue(daemon.handle_command({"op": "unlock"})["ok"])
+
+    def test_unlock_mints_a_scoped_token_and_lock_revokes_it(self) -> None:
+        daemon = self.locked_daemon()
+        unlocked = daemon.handle_command({"op": "unlock"})
+        self.assertTrue(unlocked["ok"], unlocked)
+        token = unlocked["token"]
+        self.assertGreaterEqual(unlocked["expiresIn"], 15)
+
+        status = daemon.handle_command({"op": "status", "token": token})
+        self.assertFalse(status["locked"])
+        self.assertEqual(status["passkeyCount"], 0)
+        self.assertTrue(daemon.handle_command({"op": "list", "token": token})["ok"])
+
+        self.assertTrue(daemon.handle_command({"op": "lock", "token": token})["ok"])
+        locked = daemon.handle_command({"op": "list", "token": token})
+        self.assertFalse(locked["ok"])
+        self.assertEqual(locked["error"], "Locked")
+
+    def test_lock_only_revokes_the_given_token(self) -> None:
+        daemon = self.locked_daemon()
+        first = daemon.handle_command({"op": "unlock"})["token"]
+        second = daemon.handle_command({"op": "unlock"})["token"]
+        daemon.handle_command({"op": "lock", "token": first})
+        self.assertFalse(daemon.handle_command({"op": "list", "token": first})["ok"])
+        self.assertTrue(daemon.handle_command({"op": "list", "token": second})["ok"])
+
+    def test_expired_token_is_locked(self) -> None:
+        daemon = self.locked_daemon()
+        token = daemon.handle_command({"op": "unlock"})["token"]
+        with daemon._lock:
+            daemon._sessions[token] = time.monotonic() - 1
+        response = daemon.handle_command({"op": "list", "token": token})
+        self.assertEqual(response["error"], "Locked")
+        self.assertTrue(daemon.handle_command({"op": "ping", "token": token})["locked"])
+
+    def test_failed_unlocks_back_off(self) -> None:
+        daemon = self.locked_daemon(verified=False)
+        for _ in range(passkeyd.MAX_UNLOCK_FAILURES):
+            response = daemon.handle_command({"op": "unlock"})
+            self.assertEqual(response["error"], "UserVerificationFailed")
+        blocked = daemon.handle_command({"op": "unlock"})
+        self.assertEqual(blocked["error"], "TooManyAttempts")
+        self.assertGreater(blocked["retryAfter"], 0)
+
+    def test_unlock_timeout_is_clamped_and_saved(self) -> None:
+        daemon = self.locked_daemon()
+        token = daemon.handle_command({"op": "unlock"})["token"]
+
+        short = daemon.handle_command(
+            {"op": "set_unlock_timeout", "value": 5, "token": token}
+        )
+        self.assertEqual(short["unlockTimeoutSeconds"], int(passkeyd.MIN_UNLOCK_TTL))
+
+        long = daemon.handle_command(
+            {"op": "set_unlock_timeout", "value": 100000, "token": token}
+        )
+        self.assertEqual(long["unlockTimeoutSeconds"], int(passkeyd.MAX_UNLOCK_TTL))
+
+        reopened = passkeyd.PasskeyDaemon(
+            data_dir=self.base / "data-lock",
+            runtime_dir=self.base / "run-lock-2",
+            verify_user=lambda reason: True,
+        )
+        status = reopened.handle_command({"op": "status"})
+        self.assertEqual(
+            status["unlockTimeoutSeconds"], int(passkeyd.MAX_UNLOCK_TTL)
+        )
 
 
 class SocketProtocolTests(PasskeydTestBase):
@@ -587,7 +723,15 @@ class CtapTests(PasskeydTestBase):
             key=self.key,
             verify_user=lambda reason: False,
         )
-        self.assertTrue(no_uv_daemon.handle_command({"op": "set_require_uv", "value": False})["ok"])
+        self.assertTrue(
+            no_uv_daemon.handle_command(
+                {
+                    "op": "set_require_uv",
+                    "value": False,
+                    "token": self.mint_token(no_uv_daemon),
+                }
+            )["ok"]
+        )
         req = self.ctap_get_request([created["credentialId"]], up=True)
         req["options"]["uv"] = False
         # prepare_ctap_get sets userVerification from options.uv, so pass discouraged

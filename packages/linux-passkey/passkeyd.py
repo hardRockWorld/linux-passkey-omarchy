@@ -33,6 +33,7 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import shutil
 import socket
 import struct
@@ -77,6 +78,29 @@ BROWSER_OPS = {
     "webauthn_get",
     "webauthn_cancel",
 }
+
+# Management operations that expose or change stored credentials. An unlock
+# token from a fingerprint/polkit check is required for these. Browser
+# operations are deliberately not listed: browsers cannot hold a token, and
+# each of them already runs its own approval prompt.
+UNLOCK_REQUIRED_OPS = {
+    "list",
+    "delete",
+    "reset",
+    "set_require_uv",
+    "set_auto_prompt",
+    "create_local_record",
+    "verify_user",
+    "set_unlock_timeout",
+}
+
+# How long an unlock lasts after the last use. Short enough that walking away
+# from an unlocked manager does not leave the vault readable for long.
+DEFAULT_UNLOCK_TTL = 120.0
+MIN_UNLOCK_TTL = 15.0
+MAX_UNLOCK_TTL = 900.0
+MAX_UNLOCK_FAILURES = 5
+UNLOCK_BLOCK_SECONDS = 30.0
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +542,7 @@ class PasskeyDaemon:
 
         self._lock = threading.RLock()
         self._approval_lock = threading.Lock()
+        self._verify_lock = threading.Lock()
         self._pending: dict[str, Any] | None = None
         self._pending_result: dict[str, Any] | None = None
         self._pending_account_id: str | None = None
@@ -526,6 +551,11 @@ class PasskeyDaemon:
         self._verify_proc: subprocess.Popen[Any] | None = None
         self._fingerprint_cache: tuple[float, bool] | None = None
         self._verify_user = verify_user or self._default_verify
+        # Management access tokens issued by `unlock`. One per UI surface, so
+        # the bar widget and the manager app lock independently.
+        self._sessions: dict[str, float] = {}
+        self._unlock_failures = 0
+        self._unlock_blocked_until = 0.0
         self._key: bytes = b""
         self._vault: dict[str, Any] = {}
         self._recovered_from: str | None = None
@@ -546,6 +576,7 @@ class PasskeyDaemon:
             "version": 2,
             "requireVerificationAlways": True,
             "autoPrompt": True,
+            "unlockTimeoutSeconds": int(DEFAULT_UNLOCK_TTL),
             "credentials": [],
             "recent": [],
         }
@@ -733,6 +764,7 @@ class PasskeyDaemon:
         vault.setdefault("version", 2)
         vault.setdefault("requireVerificationAlways", True)
         vault.setdefault("autoPrompt", True)
+        vault.setdefault("unlockTimeoutSeconds", int(DEFAULT_UNLOCK_TTL))
         vault.setdefault("credentials", [])
         vault.setdefault("recent", [])
         for credential in vault["credentials"]:
@@ -830,20 +862,50 @@ class PasskeyDaemon:
             return "fprintd"
         return "none"
 
-    def _state_payload(self) -> dict[str, Any]:
+    # -- unlock sessions -----------------------------------------------
+
+    def _unlock_ttl(self) -> float:
+        try:
+            value = float(self._vault.get("unlockTimeoutSeconds", DEFAULT_UNLOCK_TTL))
+        except (TypeError, ValueError):
+            value = DEFAULT_UNLOCK_TTL
+        return max(MIN_UNLOCK_TTL, min(value, MAX_UNLOCK_TTL))
+
+    def _prune_sessions(self) -> None:
+        now = time.monotonic()
+        for token in [key for key, deadline in self._sessions.items() if deadline <= now]:
+            self._sessions.pop(token, None)
+
+    def _token_valid(self, token: Any) -> bool:
+        if not isinstance(token, str) or not token:
+            return False
+        with self._lock:
+            self._prune_sessions()
+            return any(hmac.compare_digest(token, known) for known in self._sessions)
+
+    def _state_payload(self, token: Any = None) -> dict[str, Any]:
+        unlocked = self._token_valid(token)
+        pending = self._pending
+        if pending is not None and not unlocked:
+            # Do not reveal which site or account is being requested until the
+            # surface is unlocked. The bar can still show that one is waiting.
+            pending = {"kind": str(pending.get("kind") or "get"), "locked": True}
         return {
             "version": VERSION,
             "serviceRunning": True,
-            "passkeyCount": len(self._vault.get("credentials", [])),
+            "passkeyCount": len(self._vault.get("credentials", [])) if unlocked else None,
             "requireVerificationAlways": bool(self._vault.get("requireVerificationAlways", True)),
             "autoPrompt": bool(self._vault.get("autoPrompt", True)),
+            "unlockTimeoutSeconds": int(self._unlock_ttl()),
+            "locked": not unlocked,
             "fingerprintAvailable": self._fingerprint_available(),
             "uhidAvailable": os.path.exists("/dev/uhid")
             and os.access("/dev/uhid", os.R_OK | os.W_OK),
             "hidActive": bool(getattr(self, "_hid_active", False)),
             "verificationMethod": self._verification_method(),
-            "pendingRequest": self._pending,
-            "recent": self._vault.get("recent", [])[:5],
+            "pendingRequest": pending,
+            "hasPendingRequest": pending is not None,
+            "recent": list(self._vault.get("recent", [])[:5]) if unlocked else [],
             "vaultRecovered": self._recovered_from,
         }
 
@@ -853,6 +915,75 @@ class PasskeyDaemon:
             _atomic_write(self.state_file, raw)
         except Exception as exc:
             print(f"passkeyd: could not publish state: {exc}", file=sys.stderr)
+
+    def _lock_sessions(self, token: Any = "") -> dict[str, Any]:
+        """Revoke one unlock token (or every token when none is given)."""
+        with self._lock:
+            if isinstance(token, str) and token:
+                self._sessions.pop(token, None)
+            else:
+                self._sessions.clear()
+            self._publish_state()
+        return {"ok": True, "locked": True}
+
+    def _refuse_if_locked(self, req: dict[str, Any]) -> dict[str, Any] | None:
+        op = str(req.get("op") or "")
+        if op not in UNLOCK_REQUIRED_OPS:
+            return None
+        if self._token_valid(req.get("token")):
+            return None
+        return {
+            "ok": False,
+            "error": "Locked",
+            "message": "Unlock Linux Passkey with your fingerprint first",
+        }
+
+    def unlock_session(self, reason: str = "Unlock Linux Passkey") -> dict[str, Any]:
+        """Verify the user and mint one short-lived management token."""
+        now = time.monotonic()
+        with self._lock:
+            blocked_until = self._unlock_blocked_until
+        if now < blocked_until:
+            return {
+                "ok": False,
+                "error": "TooManyAttempts",
+                "message": "Too many failed attempts; wait a moment and try again",
+                "retryAfter": round(blocked_until - now, 1),
+            }
+
+        verified = False
+        try:
+            with self._verify_lock:
+                verified = bool(self._verify_user(reason))
+        except Exception as exc:
+            print(f"passkeyd: unlock verification failed: {exc}", file=sys.stderr, flush=True)
+
+        if not verified:
+            with self._lock:
+                self._unlock_failures += 1
+                if self._unlock_failures >= MAX_UNLOCK_FAILURES:
+                    self._unlock_failures = 0
+                    self._unlock_blocked_until = time.monotonic() + UNLOCK_BLOCK_SECONDS
+            return {
+                "ok": False,
+                "error": "UserVerificationFailed",
+                "message": "Fingerprint or password verification was cancelled or failed",
+            }
+
+        ttl = self._unlock_ttl()
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            self._unlock_failures = 0
+            self._unlock_blocked_until = 0.0
+            self._prune_sessions()
+            self._sessions[token] = time.monotonic() + ttl
+            self._publish_state()
+        return {
+            "ok": True,
+            "token": token,
+            "expiresIn": int(ttl),
+            "unlockTimeoutSeconds": int(ttl),
+        }
 
     # -- verification --------------------------------------------------
 
@@ -904,18 +1035,25 @@ class PasskeyDaemon:
             proc = subprocess.Popen(
                 [pkexec, *command],
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
             )
         except Exception:
             return False
 
         self._verify_proc = proc
         try:
-            return proc.wait(timeout=timeout) == 0
+            _stdout, stderr = proc.communicate(timeout=timeout)
+            if proc.returncode != 0 and stderr:
+                # Surface pkexec's own error (e.g. "pkexec must be setuid
+                # root" under a NoNewPrivileges-inflicting sandbox) in the
+                # journal instead of making it look like a cancelled prompt.
+                detail = stderr.decode("utf-8", "replace").strip().splitlines()[0][:300]
+                print(f"passkeyd: pkexec verification failed: {detail}", file=sys.stderr, flush=True)
+            return proc.returncode == 0
         except subprocess.TimeoutExpired:
             try:
                 proc.terminate()
-                proc.wait(timeout=2)
+                proc.communicate(timeout=2)
             except Exception:
                 pass
             return False
@@ -1005,7 +1143,8 @@ class PasskeyDaemon:
     def _run_verification(self, payload: dict[str, Any]) -> None:
         verified = False
         try:
-            verified = bool(self._verify_user(self._approval_reason(payload)))
+            with self._verify_lock:
+                verified = bool(self._verify_user(self._approval_reason(payload)))
         except Exception as exc:
             print(f"passkeyd: verification failed: {exc}", file=sys.stderr, flush=True)
 
@@ -1065,14 +1204,32 @@ class PasskeyDaemon:
 
     def handle_command(self, req: dict[str, Any]) -> dict[str, Any]:
         op = str(req.get("op") or "")
+        token = req.get("token")
         try:
             if op in ("ping", "webauthn_ping"):
-                state = self._state_payload()
+                state = self._state_payload(token)
                 state["ok"] = True
                 return state
             if op == "status":
                 with self._lock:
-                    return {"ok": True, **self._state_payload()}
+                    return {"ok": True, **self._state_payload(token)}
+            if op == "unlock":
+                return self.unlock_session(
+                    str(req.get("reason") or "Unlock Linux Passkey")
+                )
+            if op == "lock":
+                return self._lock_sessions(token)
+            locked = self._refuse_if_locked(req)
+            if locked is not None:
+                return locked
+            if op == "set_unlock_timeout":
+                value = _safe_int(req.get("value"), int(DEFAULT_UNLOCK_TTL))
+                value = int(max(MIN_UNLOCK_TTL, min(value, MAX_UNLOCK_TTL)))
+                with self._lock:
+                    self._vault["unlockTimeoutSeconds"] = value
+                    self._save_vault()
+                    self._publish_state()
+                return {"ok": True, "unlockTimeoutSeconds": value}
             if op == "list":
                 with self._lock:
                     items = []
@@ -1124,7 +1281,9 @@ class PasskeyDaemon:
                     self._publish_state()
                     return {"ok": len(self._vault["credentials"]) < before}
             if op == "reset":
-                if not self._verify_user("Confirm resetting all stored Linux Passkeys"):
+                with self._verify_lock:
+                    verified = self._verify_user("Confirm resetting all stored Linux Passkeys")
+                if not verified:
                     return {"ok": False, "error": "User verification cancelled"}
                 with self._lock:
                     self._vault["credentials"] = []
@@ -2207,7 +2366,38 @@ def _load_hid_module() -> Any | None:
     return None
 
 
+def _harden_process() -> None:
+    """Make the decrypted vault harder to lift from the daemon process.
+
+    ``PR_SET_DUMPABLE=0`` stops same-UID processes from opening
+    ``/proc/<pid>/mem`` and from using ptrace to read the master key and
+    plaintext credentials out of passkeyd. Core dumps are disabled for the
+    same reason. Both calls are best-effort: a kernel or environment that
+    refuses them must not stop the authenticator.
+    """
+    if os.environ.get("LINUX_PASSKEY_ALLOW_DEBUG") == "1":
+        return
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except Exception:
+        pass
+    if sys.platform != "linux":
+        return
+    try:
+        import ctypes
+
+        pr_set_dumpable = 4
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(pr_set_dumpable, 0, 0, 0, 0)
+    except Exception:
+        pass
+
+
 def main() -> int:
+    os.umask(0o077)
+    _harden_process()
     daemon = PasskeyDaemon()
     try:
         daemon.serve()

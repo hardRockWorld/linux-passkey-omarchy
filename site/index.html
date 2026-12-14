@@ -330,6 +330,31 @@ omarchy bar put local.passkey --section right</code></pre>
       </div>
     </section>
 
+    <section class="section wrap" id="faq">
+      <div class="section-head">
+        <p class="kicker">Common questions</p>
+        <h2>Before your first sign-in.</h2>
+        <p>The two things that surprise every new user, in plain terms.</p>
+      </div>
+
+      <div class="feature-grid">
+        <article class="feature-card">
+          <h3>Do I need to register passkeys again?</h3>
+          <p>Yes — once per site. Passkeys are bound to the authenticator that created them, so a passkey made with Touch&nbsp;ID, Windows Hello or a phone cannot be used here. Sign in to the site normally, open its security settings, choose <em>add a passkey</em>, pick the security-key option in the browser prompt, and approve with your fingerprint. After that, usernameless “login with passkey” works on that site. GitHub and Amazon are verified end-to-end.</p>
+        </article>
+
+        <article class="feature-card">
+          <h3>Why does the browser say “partial passkey support”?</h3>
+          <p>That banner is about platform-authenticator detection on Linux, not about whether sign-in works here. Linux Passkey presents as a security-key-style (roaming) device. Sites that hide their passkey button, or pin <code>authenticatorAttachment: “platform”</code>, will not use it — that is true of every Linux setup without a platform authenticator. Sites that allow security keys work normally once you add a passkey from their settings.</p>
+        </article>
+
+        <article class="feature-card">
+          <h3>Is the app and bar widget locked?</h3>
+          <p>Yes. The Passkeys app and the Omarchy bar widget details open locked and need your fingerprint (or password) to unlock. The unlock lasts two minutes by default and then locks again. Anyone who opens them in the meantime only sees that the vault is locked — <code>passkeyd</code> refuses to list, delete or reset credentials without a fingerprint-checked unlock, and the shared status file hides counts and pending site names while locked.</p>
+        </article>
+      </div>
+    </section>
+
     <section class="section wrap" id="docs">
       <div class="section-head">
         <p class="kicker">Documentation</p>

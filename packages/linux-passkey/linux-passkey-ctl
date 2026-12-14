@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""CLI control bridge used by the Omarchy Shell widget and desktop shortcuts."""
+"""CLI control bridge used by the Omarchy Shell widget and desktop shortcuts.
+
+Management commands need an unlock token from ``linux-passkey-ctl unlock``.
+Pass it with ``--token`` or the ``LINUX_PASSKEY_TOKEN`` environment variable.
+The token stays valid for the daemon's unlock timeout (two minutes by default)
+and can be revoked early with ``linux-passkey-ctl lock``.
+"""
 
 from __future__ import annotations
 
@@ -14,13 +20,17 @@ MAX_MESSAGE = 4 * 1024 * 1024
 TIMEOUT = 120.0
 
 USAGE = (
-    "Usage: linux-passkey-ctl "
-    "<ping|status|list|approve [credential-id]|deny|set-require-uv <0|1>|"
-    "set-auto-prompt <0|1>|delete <credential-id>|reset>"
+    "Usage: linux-passkey-ctl [--token TOKEN] "
+    "<ping|status|unlock|lock|list|approve [credential-id]|deny|"
+    "set-require-uv <0|1>|set-auto-prompt <0|1>|set-unlock-timeout <seconds>|"
+    "delete <credential-id>|reset>"
 )
 
 
 def send(payload: dict) -> dict:
+    token = os.environ.get("LINUX_PASSKEY_TOKEN", "").strip()
+    if token:
+        payload.setdefault("token", token)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(TIMEOUT)
         sock.connect(str(SOCKET_PATH))
@@ -47,31 +57,56 @@ def as_bool(value: str) -> bool:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
+    args = sys.argv[1:]
+
+    # --token anywhere before the command, so scripts can pass it explicitly
+    # without exporting it for the whole session.
+    token = ""
+    while args and args[0] in ("--token", "-t"):
+        if len(args) < 2:
+            print("--token needs a value", file=sys.stderr)
+            return 1
+        token = args[1]
+        args = args[2:]
+    if token:
+        os.environ["LINUX_PASSKEY_TOKEN"] = token
+
+    if not args:
         print(USAGE, file=sys.stderr)
         return 1
 
-    cmd = sys.argv[1]
+    cmd = args[0]
     try:
         if cmd == "ping":
             print(json.dumps(send({"op": "ping"}), indent=2))
         elif cmd == "status":
             print(json.dumps(send({"op": "status"}), indent=2))
+        elif cmd == "unlock":
+            print(json.dumps(send({"op": "unlock"})))
+        elif cmd == "lock":
+            print(json.dumps(send({"op": "lock"})))
         elif cmd == "list":
             print(json.dumps(send({"op": "list"}), indent=2))
         elif cmd == "approve":
-            account = sys.argv[2] if len(sys.argv) > 2 else ""
+            account = args[1] if len(args) > 1 else ""
             print(json.dumps(send({"op": "approve_pending", "accountId": account})))
         elif cmd == "deny":
             print(json.dumps(send({"op": "deny_pending"})))
         elif cmd == "set-require-uv":
-            value = as_bool(sys.argv[2] if len(sys.argv) > 2 else "1")
+            value = as_bool(args[1] if len(args) > 1 else "1")
             print(json.dumps(send({"op": "set_require_uv", "value": value})))
         elif cmd == "set-auto-prompt":
-            value = as_bool(sys.argv[2] if len(sys.argv) > 2 else "1")
+            value = as_bool(args[1] if len(args) > 1 else "1")
             print(json.dumps(send({"op": "set_auto_prompt", "value": value})))
-        elif cmd == "delete" and len(sys.argv) > 2:
-            print(json.dumps(send({"op": "delete", "id": sys.argv[2]})))
+        elif cmd == "set-unlock-timeout":
+            try:
+                seconds = int(args[1])
+            except (IndexError, ValueError):
+                print("set-unlock-timeout needs a number of seconds", file=sys.stderr)
+                return 2
+            print(json.dumps(send({"op": "set_unlock_timeout", "value": seconds})))
+        elif cmd == "delete" and len(args) > 1:
+            print(json.dumps(send({"op": "delete", "id": args[1]})))
         elif cmd == "reset":
             print(json.dumps(send({"op": "reset"})))
         else:

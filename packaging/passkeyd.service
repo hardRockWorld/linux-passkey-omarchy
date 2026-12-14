@@ -9,5 +9,15 @@ Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=2
 
+# Deliberately minimal sandbox. Most systemd sandboxing options
+# (ProtectSystem, PrivateTmp, RestrictAddressFamilies, seccomp filters,
+# LockPersonality, ...) imply NoNewPrivileges=true, which strips the
+# setuid bit from pkexec ("pkexec must be setuid root") — and every
+# passkey approval spawns pkexec, so the fingerprint prompt would always
+# fail. UMask is the exception: it does not imply NoNewPrivileges.
+# The real process hardening lives in passkeyd itself: PR_SET_DUMPABLE=0,
+# core dumps disabled, umask 0077 (see _harden_process in passkeyd.py).
+UMask=0077
+
 [Install]
 WantedBy=default.target
