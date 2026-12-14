@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.1] — 2026-12-14
 
 Fingerprint-lock the management surfaces and document the real per-site
 passkey flow.
@@ -43,8 +43,17 @@ passkey flow.
 
 ### Verified
 
-- Python suite (43 tests, incl. new unlock/token/back-off tests), Qt suite,
-  and a live daemon check of the locked/token flow.
+- Python suite (59 tests, incl. new unlock/token/back-off tests), Qt suite
+  (17 tests, incl. locked-UI regression tests), CI green, and a live daemon
+  check of the locked/token flow including a real fingerprint unlock.
+
+### Upgrading from 0.4.0
+
+Re-run the installer (`bash packages/install-omarchy.sh`) or
+`linux-passkey-setup` once so the regenerated systemd unit picks up the
+minimal sandbox, then `systemctl --user restart passkeyd.service`. Your
+vault and passkeys are untouched. The app and bar widget will open locked
+from now on — unlock with your fingerprint as prompted.
 
 ## [0.4.0] — 2026-12-14
 

@@ -1,6 +1,6 @@
 # Maintainer: Gourab Mahapatra <mgourab@hotmail.com>
 pkgname=linux-passkey-omarchy
-pkgver=0.4.0
+pkgver=0.4.1
 pkgrel=1
 pkgdesc="Windows Hello-style passkey manager and approval service for Arch Linux and Omarchy (developer preview)"
 arch=('x86_64')

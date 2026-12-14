@@ -51,7 +51,7 @@ try:
 except ImportError:  # pragma: no cover - non-Unix fallback
     pwd = None  # type: ignore[assignment]
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "linux-passkey"
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "linux-passkey"

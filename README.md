@@ -115,8 +115,8 @@ Download the latest source bundle from
 then:
 
 ```bash
-tar -xzf linux-passkey-omarchy-0.4.0.tar.gz
-cd linux-passkey-omarchy-0.4.0
+tar -xzf linux-passkey-omarchy-0.4.1.tar.gz
+cd linux-passkey-omarchy-0.4.1
 
 sudo pacman -S --needed \
   base-devel cmake qt6-base qt6-declarative qt6-svg \
